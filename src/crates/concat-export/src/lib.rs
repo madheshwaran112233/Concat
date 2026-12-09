@@ -3334,8 +3334,8 @@ pub fn preview_frame(
 /// it where it is shown.
 pub struct PreviewSources {
     plan: FramePlan,
-    treatments: Vec<Treatment>,
-    transitions: Vec<TransitionSpan>,
+    treatments: std::sync::Arc<Vec<Treatment>>,
+    transitions: std::sync::Arc<Vec<TransitionSpan>>,
     exact: bool,
 }
 
@@ -3584,8 +3584,8 @@ pub fn preview_sources_of(
         .sort_by_key(|treatment| treatment.track);
     Ok(PreviewSources {
         plan: frame_plan,
-        treatments: treatments.clone(),
-        transitions: transitions.clone(),
+        treatments: std::sync::Arc::clone(treatments),
+        transitions: std::sync::Arc::clone(transitions),
         exact,
     })
 }
