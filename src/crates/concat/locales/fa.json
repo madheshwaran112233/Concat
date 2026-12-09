@@ -1092,7 +1092,6 @@
   "studio.stabilize": "لرزش‌گیر: {0}",
   "studio.stabilizeSkipped": "Concat هنگام اندازه‌گیری لرزش یک کلیپ بسته شد، پس لرزش‌گیر آن رد می‌شود و پروژه باز می‌شود. برای تلاش دوباره، لرزش‌گیر را خاموش و دوباره روشن کنید.",
   "studio.stereo": "Stereo",
-  "studio.stillHasNoSound": "تصویر ثابت صدایی برای فیلتر کردن ندارد",
   "studio.templateNoLongerAvailable": "این الگو دیگر در دسترس نیست.",
   "studio.templateSlotWrongKind": "فایل انتخاب‌شده از نوع مناسب برای جای «{0}» نیست.",
   "studio.textToSpeech": "تبدیل متن به گفتار…",

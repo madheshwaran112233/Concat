@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Stabilisieren: {0}",
   "studio.stabilizeSkipped": "Concat wurde beim Messen des Wackelns eines Clips geschlossen, daher wird seine Stabilisierung übersprungen und das Projekt öffnet sich. Schalte Stabilisieren aus und wieder ein, um es erneut zu versuchen.",
   "studio.stereo": "stereo",
-  "studio.stillHasNoSound": "Ein Standbild hat keinen Ton zum Filtern",
   "studio.templateNoLongerAvailable": "Diese Vorlage ist nicht mehr verfügbar.",
   "studio.templateSlotWrongKind": "Die gewählte Datei hat nicht die richtige Art für den Platz „{0}“.",
   "studio.textToSpeech": "Text zu Sprache…",
