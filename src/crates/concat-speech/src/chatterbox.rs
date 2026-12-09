@@ -899,9 +899,20 @@ fn expand_for_reading(text: &str) -> String {
 }
 
 fn expand_word(word: &str) -> String {
+    // A lone symbol is a word of its own: "fish & chips", "2 + 2".
+    // (These used to fall through the lead/core split below with an
+    // empty core and be read as punctuation, or not at all.)
+    match word {
+        "&" => return "and".to_owned(),
+        "@" => return "at".to_owned(),
+        "+" => return "plus".to_owned(),
+        "=" => return "equals".to_owned(),
+        "#" => return "number".to_owned(),
+        _ => {}
+    }
     let (lead, core, trail) = {
         let start = word
-            .find(|c: char| c.is_alphanumeric() || c == '$' || c == '[')
+            .find(|c: char| c.is_alphanumeric() || c == '$' || c == '[' || c == '.')
             .unwrap_or(word.len());
         let end = word
             .rfind(|c: char| c.is_alphanumeric() || c == ']' || c == '%')
@@ -914,6 +925,10 @@ fn expand_word(word: &str) -> String {
         return word.to_owned();
     }
     let lower = core.to_lowercase();
+    // Abbreviations that are also ordinary words ("no", "st" for
+    // saint, "fig", "ave") expand only with their full stop: "No
+    // way" is not "number way".
+    let dotted = trail.starts_with('.');
     let known = match lower.as_str() {
         "mr" => Some("Mister"),
         "mrs" => Some("Missus"),
@@ -922,19 +937,14 @@ fn expand_word(word: &str) -> String {
         "prof" => Some("Professor"),
         "sr" => Some("Senior"),
         "jr" => Some("Junior"),
-        "st" => Some("Street"),
-        "ave" => Some("Avenue"),
         "etc" => Some("etcetera"),
         "vs" => Some("versus"),
         "approx" => Some("approximately"),
         "dept" => Some("department"),
-        "fig" => Some("figure"),
-        "no" => Some("number"),
-        "&" => Some("and"),
-        "@" => Some("at"),
-        "+" => Some("plus"),
-        "=" => Some("equals"),
-        "#" => Some("number"),
+        "st" if dotted => Some("Street"),
+        "ave" if dotted => Some("Avenue"),
+        "fig" if dotted => Some("figure"),
+        "no" if dotted => Some("number"),
         _ => None,
     };
     if let Some(words) = known {
@@ -943,17 +953,62 @@ fn expand_word(word: &str) -> String {
     if let Some(amount) = core.strip_prefix('$')
         && let Some(words) = number_words(amount)
     {
-        return format!("{lead}{words} dollars{trail}");
+        let unit = if amount == "1" { "dollar" } else { "dollars" };
+        return format!("{lead}{words} {unit}{trail}");
     }
     if let Some(amount) = core.strip_suffix('%')
         && let Some(words) = number_words(amount)
     {
         return format!("{lead}{words} percent{trail}");
     }
+    // A time of day: "3pm", "12:30am".
+    for (suffix, said) in [("am", "A M"), ("pm", "P M")] {
+        if let Some(hour) = lower.strip_suffix(suffix) {
+            let said_time = match hour.split_once(':') {
+                Some((hour, minute)) => number_words(hour).and_then(|hour| {
+                    number_words(minute).map(|minute| format!("{hour} {minute} {said}"))
+                }),
+                None => number_words(hour).map(|hour| format!("{hour} {said}")),
+            };
+            if let Some(words) = said_time {
+                return format!("{lead}{words}{trail}");
+            }
+        }
+    }
+    // An ordinal: "1st", "23rd".
+    for suffix in ["st", "nd", "rd", "th"] {
+        if let Some(number) = lower.strip_suffix(suffix)
+            && let Ok(value) = number.parse::<u64>()
+            && value > 0
+        {
+            return format!("{lead}{}{trail}", ordinal_words(value));
+        }
+    }
     if let Some(words) = number_words(core) {
         return format!("{lead}{words}{trail}");
     }
     word.to_owned()
+}
+
+/// A whole number as an ordinal: "first", "twenty third".
+fn ordinal_words(value: u64) -> String {
+    let words = integer_words(value);
+    let (head, last) = match words.rsplit_once(' ') {
+        Some((head, last)) => (format!("{head} "), last),
+        None => (String::new(), words.as_str()),
+    };
+    let last = match last {
+        "one" => "first".to_owned(),
+        "two" => "second".to_owned(),
+        "three" => "third".to_owned(),
+        "five" => "fifth".to_owned(),
+        "eight" => "eighth".to_owned(),
+        "nine" => "ninth".to_owned(),
+        "twelve" => "twelfth".to_owned(),
+        other if other.ends_with('y') => format!("{}ieth", &other[..other.len() - 1]),
+        other => format!("{other}th"),
+    };
+    format!("{head}{last}")
 }
 
 /// An integer or decimal as English words; None when it is not a number.
@@ -966,7 +1021,12 @@ fn number_words(text: &str) -> Option<String> {
         Some((whole, fraction)) => (whole, Some(fraction)),
         None => (cleaned.as_str(), None),
     };
-    let value: u64 = whole.parse().ok()?;
+    // ".5" is a number too: no whole part means zero.
+    let value: u64 = if whole.is_empty() && fraction.is_some() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
     let mut words = integer_words(value);
     if let Some(fraction) = fraction {
         if fraction.is_empty() || !fraction.chars().all(|c| c.is_ascii_digit()) {
@@ -1329,6 +1389,30 @@ mod tests {
         assert_eq!(punc_norm("trailing ,"), "Trailing,");
         assert_eq!(punc_norm("   "), "");
         assert_eq!(punc_norm("ünïcode start"), "Ünïcode start.");
+    }
+
+    #[test]
+    fn numbers_abbreviations_and_symbols_are_read_as_words() {
+        assert_eq!(
+            expand_for_reading("Dr. Smith paid $1 (50% off) at 3pm"),
+            "Doctor. Smith paid one dollar (fifty percent off) at three P M"
+        );
+        assert_eq!(
+            expand_for_reading("fish & chips, 2 + 2"),
+            "fish and chips, two plus two"
+        );
+        // Ordinary words that look like abbreviations stay themselves.
+        assert_eq!(expand_for_reading("No way, fig leaf"), "No way, fig leaf");
+        assert_eq!(
+            expand_for_reading("No. 5, 1st of 23"),
+            "number. five, first of twenty three"
+        );
+        assert_eq!(
+            expand_for_reading("only .5 left"),
+            "only zero point five left"
+        );
+        // Native tags pass through for the model.
+        assert_eq!(expand_for_reading("[laugh] 3 times"), "[laugh] three times");
     }
 
     #[test]
