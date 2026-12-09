@@ -1092,7 +1092,6 @@
   "studio.stabilize": "স্থির করুন: {0}",
   "studio.stabilizeSkipped": "একটি ক্লিপের কাঁপুনি মাপার সময় Concat বন্ধ হয়ে গিয়েছিল, তাই সেটির স্থিরকরণ বাদ দিয়ে প্রজেক্ট খোলা হচ্ছে। আবার চেষ্টা করতে স্থির করুন বন্ধ করে আবার চালু করুন।",
   "studio.stereo": "স্টেরিও",
-  "studio.stillHasNoSound": "স্থির ছবিতে ফিল্টার করার মতো কোনো শব্দ নেই",
   "studio.templateNoLongerAvailable": "এই টেমপ্লেটটি আর পাওয়া যাচ্ছে না।",
   "studio.templateSlotWrongKind": "বেছে নেওয়া ফাইলটি “{0}” ঘরের জন্য সঠিক ধরনের নয়।",
   "studio.textToSpeech": "টেক্সট টু স্পিচ…",

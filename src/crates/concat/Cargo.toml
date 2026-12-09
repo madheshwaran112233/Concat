@@ -122,6 +122,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 # Text presets are TOML files, as the effect manifests are.
 toml = "1.1"
+# Unpacking a .zip of packages or presets imported on the User Media
+# page: the deflate stream inside it, read in user_media.rs.
+flate2 = "1"
 
 # JPEG encoding for the media artwork cache.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

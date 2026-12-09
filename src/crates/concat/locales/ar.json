@@ -1092,7 +1092,6 @@
   "studio.stabilize": "تثبيت الصورة: {0}",
   "studio.stabilizeSkipped": "أُغلق Concat أثناء قياس اهتزاز مقطع، لذا يُتخطّى تثبيته ويُفتح المشروع. أوقف تثبيت الصورة ثم فعّله مجددًا لإعادة المحاولة.",
   "studio.stereo": "ستيريو",
-  "studio.stillHasNoSound": "الصورة الثابتة ليس فيها صوت لتصفيته",
   "studio.templateNoLongerAvailable": "لم يعد هذا القالب متاحًا.",
   "studio.templateSlotWrongKind": "الملف المحدد ليس من النوع المناسب لخانة «{0}».",
   "studio.textToSpeech": "تحويل النص إلى كلام…",

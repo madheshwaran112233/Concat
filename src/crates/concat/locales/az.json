@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Stabilləşdir: {0}",
   "studio.stabilizeSkipped": "Concat klipin titrəməsini ölçərkən bağlandı, ona görə onun stabilləşdirilməsi atlanır və layihə açılır. Yenidən cəhd etmək üçün Stabilləşdir-i söndürüb yenidən yandırın.",
   "studio.stereo": "stereo",
-  "studio.stillHasNoSound": "Şəkildə süzgəcdən keçiriləcək səs yoxdur",
   "studio.templateNoLongerAvailable": "Bu şablon artıq mövcud deyil.",
   "studio.templateSlotWrongKind": "Seçilmiş fayl “{0}” yeri üçün uyğun növdə deyil.",
   "studio.textToSpeech": "Mətndən nitqə…",

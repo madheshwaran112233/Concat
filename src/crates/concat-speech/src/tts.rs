@@ -1151,6 +1151,16 @@ fn prepare_reference(
         * 0.02;
     let clipped = samples.iter().filter(|s| s.abs() >= 0.999).count() as f64 / samples.len() as f64;
     let snr_db = 20.0 * (voiced_level / noise).log10();
+    // The noise estimate is the quietest tenth of frames. When speech
+    // fills the recording there is no quiet tenth - those frames are
+    // speech, the "SNR" reads near zero, and a clean continuous take
+    // was refused as noisy. Only judge noise when a real share of
+    // frames sits well under the voiced level.
+    let quiet_share = rms
+        .iter()
+        .filter(|level| **level < voiced_level * 0.25)
+        .count() as f32
+        / rms.len().max(1) as f32;
     if strict {
         if voiced_seconds < 5.0 {
             return Err(format!(
@@ -1171,7 +1181,7 @@ fn prepare_reference(
                 path.display()
             ));
         }
-        if snr_db < 8.0 {
+        if quiet_share > 0.05 && snr_db < 8.0 {
             return Err(format!(
                 "the sample in {} is too noisy (about {snr_db:.0} dB above the room) - record somewhere quieter, with no music or other voices",
                 path.display()
@@ -1186,11 +1196,16 @@ fn prepare_reference(
         // Stock voices keep their exact length; a clone keeps its trim.
         return Ok(if strict { trimmed.to_vec() } else { samples });
     }
-    // Cleanest window: voiced share and level, minus clipping.
+    // Cleanest window: voiced share, minus clipping. Candidates step
+    // half a second, and the last possible window is always one: the
+    // cleanest stretch is often the end, which the step alone missed.
     let step = rate / 2;
     let mut best = (0usize, f32::NEG_INFINITY);
-    let mut at = 0usize;
-    while at + want_len <= trimmed.len() {
+    let mut candidates: Vec<usize> = (0..=trimmed.len() - want_len).step_by(step).collect();
+    if candidates.last() != Some(&(trimmed.len() - want_len)) {
+        candidates.push(trimmed.len() - want_len);
+    }
+    for at in candidates {
         let window = &trimmed[at..at + want_len];
         let frames = window.len() / frame;
         let voiced = (0..frames)
@@ -1205,7 +1220,6 @@ fn prepare_reference(
         if score > best.1 {
             best = (at, score);
         }
-        at += step;
     }
     Ok(trimmed[best.0..best.0 + want_len].to_vec())
 }
@@ -1468,6 +1482,29 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dirs.data);
+    }
+
+    #[test]
+    fn a_clone_sample_is_prepared_and_a_bad_one_refused_with_guidance() {
+        let rate = REFERENCE_RATE as usize;
+        let path = Path::new("sample.wav");
+        // Ten seconds of steady speech with no silence in it: clean,
+        // and not refused as noisy for want of a quiet tenth.
+        let steady: Vec<f32> = (0..rate * 10)
+            .map(|i| 0.3 * (i as f32 * 0.11).sin())
+            .collect();
+        let prepared = prepare_reference(steady, 8.0, true, path).expect("steady speech clones");
+        assert_eq!(prepared.len(), rate * 8);
+        // Two seconds is not enough, and says how much there was.
+        let short: Vec<f32> = (0..rate * 2)
+            .map(|i| 0.3 * (i as f32 * 0.11).sin())
+            .collect();
+        let error = prepare_reference(short, 8.0, true, path).expect_err("too short");
+        assert!(error.contains("at least 5s"), "{error}");
+        // Silence with a click: refused, not cloned from nothing.
+        let mut silent = vec![0.0f32; rate * 10];
+        silent[rate] = 0.9;
+        assert!(prepare_reference(silent, 8.0, true, path).is_err());
     }
 
     #[test]
