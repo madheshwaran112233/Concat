@@ -292,11 +292,22 @@ pub fn shape(samples: &[f32], emotion: Emotion, strength: f32, speed: f32) -> Ve
             .collect();
     }
     let target = ((samples.len() as f32 / tempo.max(0.5)) as usize).max(1);
-    if (wave.len() as i64 - target as i64).abs() > 512 {
+    // A long segment is stretched only when the difference is worth
+    // the artefacts; a short one (a word, a laugh) takes its tempo
+    // too, or the speed slider silently does nothing on it.
+    let apart = (wave.len() as i64 - target as i64).abs();
+    if apart > 512 || (wave.len() < 4096 && apart > 16) {
         wave = stretch(&wave, target);
     }
     let gain = 10f32.powf(emotion.gain_db * strength / 20.0);
     let breath = emotion.breath * strength;
+    if (gain - 1.0).abs() < 0.001 && breath.abs() < 0.001 {
+        // Nothing to weigh: leave the samples exactly as read. Shaping
+        // used to soft-clip every sample through tanh even at unity
+        // gain, so a neutral read at a changed speed came back
+        // audibly squashed.
+        return wave;
+    }
     let mut rng = Noise(0x5eed);
     let mut low = 0.0f32;
     let mut envelope = 0.0f32;
@@ -304,7 +315,14 @@ pub fn shape(samples: &[f32], emotion: Emotion, strength: f32, speed: f32) -> Ve
         envelope = envelope.max(sample.abs()) * 0.9995 + sample.abs() * 0.0005;
         let noise = rng.unit() * 2.0 - 1.0;
         low += 0.08 * (noise - low);
-        *sample = (*sample * gain + (noise - low) * breath * envelope).tanh();
+        let weighed = *sample * gain + (noise - low) * breath * envelope;
+        // Soft-clip only what would clip; below the knee the sample
+        // passes untouched.
+        *sample = if weighed.abs() > 0.95 {
+            weighed.signum() * (0.95 + 0.05 * ((weighed.abs() - 0.95) / 0.05).tanh())
+        } else {
+            weighed
+        };
     }
     wave
 }
@@ -314,7 +332,20 @@ fn stretch(samples: &[f32], target: usize) -> Vec<f32> {
     const WINDOW: usize = 2048;
     const HOP: usize = 512;
     if samples.len() < WINDOW {
-        return samples.to_vec();
+        // Too short to window: resample to the target length instead
+        // of ignoring the tempo altogether, which left short segments
+        // (a word, a laugh) at the wrong pace.
+        if samples.is_empty() || target == 0 {
+            return samples.to_vec();
+        }
+        return (0..target)
+            .map(|i| {
+                let at = i as f32 * (samples.len() - 1) as f32 / target.max(1) as f32;
+                let lo = (at.floor() as usize).min(samples.len() - 1);
+                let hi = (lo + 1).min(samples.len() - 1);
+                samples[lo] + (samples[hi] - samples[lo]) * (at - lo as f32)
+            })
+            .collect();
     }
     let mut out = vec![0.0f32; target + WINDOW];
     let mut norm = vec![0.0f32; target + WINDOW];
@@ -351,4 +382,73 @@ pub fn throat_clear(sample_rate: u32) -> Vec<f32> {
             low * env * 0.7
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_global_emotion_is_a_known_tag() {
+        for name in GLOBAL_EMOTIONS.iter().skip(1) {
+            assert!(emotion_named(name).is_some(), "{name}");
+        }
+        assert!(emotion_named("").is_none());
+        assert!(emotion_named(" Happy ").is_some());
+    }
+
+    #[test]
+    fn tags_colour_what_follows_and_native_tags_stay() {
+        let parts = segments("Hello [laugh] there. [sad] Goodbye.");
+        assert_eq!(parts.len(), 2);
+        assert!(parts[0].text.contains("[laugh]"));
+        assert_eq!(parts[0].emotion.pitch, NEUTRAL.pitch);
+        assert!(parts[1].text.contains("Goodbye"));
+        assert!(parts[1].emotion.pitch < 0.0);
+    }
+
+    #[test]
+    fn a_global_emotion_holds_until_an_inline_tag() {
+        let parts = segments_with("One. [excited] Two.", emotion_named("sad"));
+        assert_eq!(parts.len(), 2);
+        assert!(parts[0].emotion.pitch < 0.0, "global sad");
+        assert!(parts[1].emotion.pitch > 0.0, "inline excited wins");
+    }
+
+    #[test]
+    fn unknown_brackets_are_left_as_written() {
+        let parts = segments("See [appendix] for details.");
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].text.contains("[appendix]"));
+        assert_eq!(
+            strip_emotion_tags("[happy] Hi [laugh] [appendix]", false),
+            "Hi [appendix]"
+        );
+        assert_eq!(strip_emotion_tags("[happy] Hi [laugh]", true), "Hi [laugh]");
+    }
+
+    #[test]
+    fn pause_and_throat_tags_make_their_own_segments() {
+        let parts = segments("Wait. [dramatic pause] Now. [clears throat] Go.");
+        assert!(parts.iter().any(|part| part.pause > 0.0));
+        assert!(parts.iter().any(|part| part.throat));
+    }
+
+    #[test]
+    fn neutral_shaping_at_a_new_speed_does_not_squash_samples() {
+        let samples: Vec<f32> = (0..8192).map(|i| ((i % 64) as f32 / 64.0) - 0.5).collect();
+        let shaped = shape(&samples, NEUTRAL, 1.0, 2.0);
+        // Twice the speed, about half the length, values unclipped.
+        assert!(shaped.len() < samples.len() * 3 / 4, "{}", shaped.len());
+        assert!(shaped.iter().all(|s| s.abs() <= 0.5));
+        // Strength zero at natural speed is the identity.
+        assert_eq!(shape(&samples, NEUTRAL, 0.0, 1.0), samples);
+    }
+
+    #[test]
+    fn a_short_segment_still_takes_its_tempo() {
+        let samples = vec![0.25f32; 256];
+        let shaped = shape(&samples, emotion_named("busy").unwrap(), 1.0, 1.0);
+        assert!(shaped.len() < samples.len(), "{}", shaped.len());
+    }
 }

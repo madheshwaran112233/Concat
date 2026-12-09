@@ -41,7 +41,9 @@ use concat_doc::model::{
 use concat_doc::{Document, Origin, Tick};
 use concat_host::AppDirs;
 
-/// Which of the three saves a preset is.
+/// Which save a preset is. Effects and effects-with-sound are no
+/// longer offered as new saves, but files of those kinds still load
+/// and apply; they sit under Clip Presets on the User Media page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PresetKind {
     /// Picture effects and settings only.
@@ -50,6 +52,9 @@ pub enum PresetKind {
     EffectsSound,
     /// The clips whole.
     Clip,
+    /// One transition: its package, knobs, duration and strength,
+    /// kept as a transition clip of its own in the preset's project.
+    Transition,
 }
 
 impl PresetKind {
@@ -59,6 +64,7 @@ impl PresetKind {
             PresetKind::Effects => "effects",
             PresetKind::EffectsSound => "effects-sound",
             PresetKind::Clip => "clip",
+            PresetKind::Transition => "transition",
         }
     }
 
@@ -67,17 +73,19 @@ impl PresetKind {
             "effects" => Some(PresetKind::Effects),
             "effects-sound" => Some(PresetKind::EffectsSound),
             "clip" => Some(PresetKind::Clip),
+            "transition" => Some(PresetKind::Transition),
             _ => None,
         }
     }
 
-    /// Its place among the User Media page's categories, after All,
-    /// Effects and Transitions.
+    /// Its place among the User Media page's categories: All, Effects,
+    /// Transitions, Clip Presets. A transition preset sits with the
+    /// transitions; every other preset, the older effects kinds
+    /// included, with the clip presets.
     pub fn category(self) -> usize {
         match self {
-            PresetKind::Effects => 3,
-            PresetKind::EffectsSound => 4,
-            PresetKind::Clip => 5,
+            PresetKind::Transition => 2,
+            PresetKind::Effects | PresetKind::EffectsSound | PresetKind::Clip => 3,
         }
     }
 }
@@ -446,5 +454,64 @@ mod tests {
         assert_ne!(again.id, saved.id);
         assert_eq!(load_all(&dirs).len(), 2);
         let _ = TypedId::any(item_id);
+    }
+
+    /// A transition preset keeps its package, knobs, duration and
+    /// strength, and lands in the Transitions category; the older
+    /// effects kinds still load, under Clip Presets.
+    #[test]
+    fn a_transition_preset_round_trips() {
+        let dirs = dirs();
+        let document = Document::<Model>::new();
+        let mut draft = document.begin("test", Origin(0));
+        let lane: LaneId = draft.mint().unwrap();
+        let item_id: ItemId = draft.mint().unwrap();
+        let effect_id = draft.mint().unwrap();
+        let mut effect = Effect::new(effect_id, "concat.barn-door");
+        effect.params.insert(
+            "softness".to_owned(),
+            concat_doc::model::Param::fixed(Some(42.0)),
+        );
+        effect.params.insert(
+            "transition-speed".to_owned(),
+            concat_doc::model::Param::fixed(Some(1.5)),
+        );
+        let mut clip = Item::new(
+            lane,
+            Tick::ZERO,
+            TickLen::new(concat_doc::TICKS_PER_SECOND).unwrap(),
+            Content::Transition(effect),
+        );
+        clip.name = "Barn Door".to_owned();
+        clip.picture.opacity.value = 0.8;
+        let held = PresetClip {
+            row: 0,
+            clip,
+            media: None,
+        };
+        let saved = save(
+            &dirs,
+            "Barn Door transition preset",
+            PresetKind::Transition,
+            &Frame::hd(),
+            &[held],
+            &[item_id],
+        )
+        .unwrap();
+        assert_eq!(saved.kind, PresetKind::Transition);
+        assert_eq!(saved.kind.category(), 2);
+        assert_eq!(PresetKind::Effects.category(), 3);
+        assert_eq!(PresetKind::EffectsSound.category(), 3);
+        let listed = load_all(&dirs);
+        assert_eq!(listed.len(), 1);
+        let clip = &listed[0].clips[0].clip;
+        assert_eq!(clip.len.get(), concat_doc::TICKS_PER_SECOND);
+        assert!((clip.picture.opacity.value - 0.8).abs() < 1e-9);
+        let Content::Transition(effect) = &clip.content else {
+            panic!("a transition clip");
+        };
+        assert_eq!(effect.package, "concat.barn-door");
+        assert_eq!(effect.params["softness"].value, Some(42.0));
+        assert_eq!(effect.params["transition-speed"].value, Some(1.5));
     }
 }

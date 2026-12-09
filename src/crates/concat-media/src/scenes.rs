@@ -7,7 +7,8 @@
 //! The stretch is decoded at a few dozen pixels a side - a cut changes
 //! the whole picture, and that shows at any size - and each frame is
 //! summed into a colour histogram and a mean colour. A cut is a frame
-//! that differs from the one before it by more than [`THRESHOLD`] and
+//! that differs from the one before it by more than the chosen
+//! [`Sensitivity`]'s threshold and
 //! is still different from that frame a frame later, which is what
 //! tells a cut from a flash: a flash is gone again in the next frame,
 //! a new shot is not. Gradual changes - a dissolve, a fade, a slow
@@ -22,12 +23,50 @@ use crate::{DecodeOptions, Decoder, FrameSource};
 use concat_core::frame::Frame;
 use concat_core::time::Rational;
 
-/// How different two frames must be to count as different shots, on a
-/// scale where 0 is the same picture and 1 shares no colour at all.
-/// A hard cut between two real shots lands well past this; motion
-/// inside a shot, even fast motion, keeps most of the shot's colours
-/// in frame and stays under it.
-const THRESHOLD: f32 = 0.45;
+/// How eager the watching is to call a change a cut. The old single
+/// threshold (0.45, now [`Sensitivity::Low`]) only caught cuts between
+/// shots sharing almost no colours - a red room to a blue one. Real
+/// cuts are usually kinder than that: the same room from another
+/// angle, the same palette in an animation, skin and sky in both
+/// shots. Those land around 0.2-0.35 on this scale, so Medium - the
+/// default - sits at 0.30, and High at 0.18 for footage whose shots
+/// look alike. The persistence checks in `cuts` (the new picture must
+/// still be there a frame later, and must differ from two frames
+/// back) are what keep a flash or a fast pan from counting at the
+/// lower thresholds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sensitivity {
+    /// Only unmistakable cuts: shots sharing almost no colours.
+    Low,
+    /// Ordinary hard cuts, including shots of a similar palette.
+    #[default]
+    Medium,
+    /// Subtle cuts between look-alike shots; may also split on a
+    /// violent camera move.
+    High,
+}
+
+impl Sensitivity {
+    /// How different two frames must be to count as different shots,
+    /// on a scale where 0 is the same picture and 1 shares no colour
+    /// at all.
+    pub fn threshold(self) -> f32 {
+        match self {
+            Sensitivity::Low => 0.45,
+            Sensitivity::Medium => 0.30,
+            Sensitivity::High => 0.18,
+        }
+    }
+
+    /// The word the menus and the log call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Sensitivity::Low => "low",
+            Sensitivity::Medium => "medium",
+            Sensitivity::High => "high",
+        }
+    }
+}
 
 /// The shortest shot, in source seconds, a cut may leave behind. Two
 /// cuts closer than this are one cut - the stronger of the two - and
@@ -111,11 +150,11 @@ impl Signature {
 
 /// The cuts in a run of frames, as the seconds each new shot begins
 /// at: every frame that differs from its predecessor past
-/// [`THRESHOLD`] and is still different from that predecessor one
+/// `threshold` and is still different from that predecessor one
 /// frame on. The last frame can be no cut - nothing after it says
 /// the change stayed - and neither can one within [`MIN_SCENE`] of
 /// the run's ends or of a stronger cut beside it.
-fn cuts(frames: &[(f64, Signature)]) -> Vec<f64> {
+fn cuts(frames: &[(f64, Signature)], threshold: f32) -> Vec<f64> {
     let (Some(&(first, _)), Some(&(last, _))) = (frames.first(), frames.last()) else {
         return Vec::new();
     };
@@ -127,13 +166,13 @@ fn cuts(frames: &[(f64, Signature)]) -> Vec<f64> {
         let before = &frames[index - 1].1;
         let after = &frames[index + 1].1;
         let strength = frame.difference(before);
-        if strength < THRESHOLD || after.difference(before) < THRESHOLD * 0.8 {
+        if strength < threshold || after.difference(before) < threshold * 0.8 {
             continue;
         }
         // The frame after a flash differs from the flash and stays
         // different, but it is the shot from before the flash again:
         // a new shot differs from that one too.
-        if index >= 2 && frame.difference(&frames[index - 2].1) < THRESHOLD * 0.8 {
+        if index >= 2 && frame.difference(&frames[index - 2].1) < threshold * 0.8 {
             continue;
         }
         if *at < first + MIN_SCENE || *at > last - MIN_SCENE {
@@ -157,6 +196,16 @@ fn cuts(frames: &[(f64, Signature)]) -> Vec<f64> {
 /// decoded. A stretch shorter than two shortest scenes holds no cut
 /// worth the decode and answers empty.
 pub fn scene_cuts(path: &str, from: f64, to: f64) -> Result<Vec<f64>, String> {
+    scene_cuts_with(path, from, to, Sensitivity::default())
+}
+
+/// [`scene_cuts`] at a chosen [`Sensitivity`].
+pub fn scene_cuts_with(
+    path: &str,
+    from: f64,
+    to: f64,
+    sensitivity: Sensitivity,
+) -> Result<Vec<f64>, String> {
     if to - from <= 2.0 * MIN_SCENE || !to.is_finite() || !from.is_finite() {
         return Ok(Vec::new());
     }
@@ -193,7 +242,7 @@ pub fn scene_cuts(path: &str, from: f64, to: f64) -> Result<Vec<f64>, String> {
     if frames.len() < 3 {
         return Err(format!("no frames to watch in {path}"));
     }
-    Ok(cuts(&frames))
+    Ok(cuts(&frames, sensitivity.threshold()))
 }
 
 #[cfg(test)]
@@ -229,23 +278,61 @@ mod tests {
             (2.0, solid(30, 30, 200)),
             (2.0, solid(30, 200, 30)),
         ]);
-        let found = cuts(&frames);
+        let found = cuts(&frames, Sensitivity::Medium.threshold());
         assert_eq!(found.len(), 2, "{found:?}");
         assert!((found[0] - 2.0).abs() < 0.05, "{found:?}");
         assert!((found[1] - 4.0).abs() < 0.05, "{found:?}");
     }
 
+    /// A frame of two solid halves, top and bottom: a shot with a
+    /// sky and a ground, the way real footage's colours spread over
+    /// the histogram instead of sitting in one bin.
+    fn halves(top: [u8; 3], bottom: [u8; 3]) -> Signature {
+        let mut pixels = Vec::new();
+        for row in 0..HEIGHT {
+            let colour = if row < HEIGHT / 2 { top } else { bottom };
+            for _ in 0..WIDTH {
+                pixels.extend_from_slice(&[colour[0], colour[1], colour[2], 255]);
+            }
+        }
+        Signature::of(&Frame::from_rgba(WIDTH, HEIGHT, pixels).expect("a frame"))
+    }
+
+    #[test]
+    fn a_cut_between_similar_shots_needs_medium_sensitivity() {
+        // The same sky over a green field, then over water: a real
+        // cut sharing half its colours. At the old single threshold
+        // (Low) it was missed entirely, which read as the feature
+        // doing nothing; Medium, the default, finds it.
+        let frames = run(&[
+            (2.0, halves([135, 180, 220], [90, 140, 70])),
+            (2.0, halves([135, 180, 220], [60, 90, 160])),
+        ]);
+        assert!(
+            cuts(&frames, Sensitivity::Low.threshold()).is_empty(),
+            "low misses it"
+        );
+        let found = cuts(&frames, Sensitivity::Medium.threshold());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!((found[0] - 2.0).abs() < 0.05, "{found:?}");
+        assert_eq!(cuts(&frames, Sensitivity::High.threshold()).len(), 1);
+    }
+
     #[test]
     fn one_shot_holds_no_cut() {
         let frames = run(&[(3.0, solid(120, 120, 120))]);
-        assert!(cuts(&frames).is_empty());
+        assert!(cuts(&frames, Sensitivity::Medium.threshold()).is_empty());
     }
 
     #[test]
     fn a_flash_is_not_a_cut() {
         let mut frames = run(&[(3.0, solid(40, 40, 40))]);
         frames[15].1 = solid(255, 255, 255);
-        assert!(cuts(&frames).is_empty(), "{:?}", cuts(&frames));
+        assert!(
+            cuts(&frames, Sensitivity::Medium.threshold()).is_empty(),
+            "{:?}",
+            cuts(&frames, Sensitivity::Medium.threshold())
+        );
     }
 
     #[test]
@@ -257,15 +344,27 @@ mod tests {
             let level = (step * 255 / 39) as u8;
             frames.push((step as f64 * 0.1, solid(level, level, level)));
         }
-        assert!(cuts(&frames).is_empty(), "{:?}", cuts(&frames));
+        assert!(
+            cuts(&frames, Sensitivity::Medium.threshold()).is_empty(),
+            "{:?}",
+            cuts(&frames, Sensitivity::Medium.threshold())
+        );
     }
 
     #[test]
     fn no_cut_lands_within_a_shortest_scene_of_an_end() {
         let frames = run(&[(0.2, solid(200, 30, 30)), (3.0, solid(30, 30, 200))]);
-        assert!(cuts(&frames).is_empty(), "{:?}", cuts(&frames));
+        assert!(
+            cuts(&frames, Sensitivity::Medium.threshold()).is_empty(),
+            "{:?}",
+            cuts(&frames, Sensitivity::Medium.threshold())
+        );
         let frames = run(&[(3.0, solid(200, 30, 30)), (0.2, solid(30, 30, 200))]);
-        assert!(cuts(&frames).is_empty(), "{:?}", cuts(&frames));
+        assert!(
+            cuts(&frames, Sensitivity::Medium.threshold()).is_empty(),
+            "{:?}",
+            cuts(&frames, Sensitivity::Medium.threshold())
+        );
     }
 
     #[test]
@@ -277,7 +376,12 @@ mod tests {
             (0.2, solid(30, 200, 30)),
             (2.0, solid(30, 30, 200)),
         ]);
-        assert_eq!(cuts(&frames).len(), 1, "{:?}", cuts(&frames));
+        assert_eq!(
+            cuts(&frames, Sensitivity::Medium.threshold()).len(),
+            1,
+            "{:?}",
+            cuts(&frames, Sensitivity::Medium.threshold())
+        );
     }
 
     #[test]
