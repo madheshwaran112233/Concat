@@ -1092,7 +1092,6 @@
   "studio.stabilize": "防抖：{0}",
   "studio.stabilizeSkipped": "Concat 在测量片段抖动时关闭了，因此跳过该片段的防抖并打开项目。关闭再打开防抖即可重试。",
   "studio.stereo": "立体声",
-  "studio.stillHasNoSound": "静态图片没有可以滤镜处理的声音",
   "studio.templateNoLongerAvailable": "该模板已不可用。",
   "studio.templateSlotWrongKind": "所选文件的类型不适合“{0}”位置。",
   "studio.textToSpeech": "文字转语音…",

@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Chống rung: {0}",
   "studio.stabilizeSkipped": "Concat đã đóng khi đang đo độ rung của một clip, nên bỏ qua chống rung cho clip đó và mở dự án. Tắt rồi bật lại Chống rung để thử lại.",
   "studio.stereo": "stereo",
-  "studio.stillHasNoSound": "Ảnh tĩnh không có âm thanh để lọc",
   "studio.templateNoLongerAvailable": "Mẫu đó không còn nữa.",
   "studio.templateSlotWrongKind": "Tệp đã chọn không đúng loại cho ô “{0}”.",
   "studio.textToSpeech": "Chuyển văn bản thành giọng nói…",

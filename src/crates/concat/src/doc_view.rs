@@ -132,6 +132,57 @@ pub fn lanes(doc: &Model) -> Vec<LaneId> {
     showing(doc).map_or_else(Vec::new, |sequence| lanes_of(doc, sequence))
 }
 
+/// The compound clip holding `sequence`, and the sequence it stands
+/// on: the parent a sub-timeline goes back to. `None` for a timeline
+/// of its own. A sequence nested in several places answers with the
+/// first holder; a compound clip's inside has one by construction.
+pub fn nest_parent(doc: &Model, sequence: SequenceId) -> Option<(ItemId, SequenceId)> {
+    doc.items
+        .index()
+        .nesting(sequence)
+        .filter_map(|id| Some((id, item(doc, id)?)))
+        .filter_map(|(id, item)| Some((id, lane(doc, item.lane)?.sequence)))
+        .find(|(_, parent)| *parent != sequence)
+}
+
+/// The breadcrumb over the sequence showing: its ancestors through
+/// compound clips, root first, itself last. One entry - itself - for
+/// a timeline of its own, so a breadcrumb shows only inside a
+/// compound clip. A cycle in the nesting stops the walk rather than
+/// looping; the model refuses cycles, this is belt and braces.
+pub fn compound_path(doc: &Model) -> Vec<(SequenceId, String)> {
+    let Some(showing) = showing(doc) else {
+        return Vec::new();
+    };
+    // Each segment is named as the timeline it stands on names it:
+    // the root by its sequence, a compound clip by the clip itself,
+    // so renaming the clip on its parent renames its breadcrumb.
+    let mut path: Vec<(SequenceId, Option<String>)> = vec![(showing, None)];
+    let mut at = showing;
+    while let Some((holder, parent)) = nest_parent(doc, at) {
+        if path.iter().any(|(held, _)| *held == parent) {
+            break;
+        }
+        if let Some((_, name)) = path.last_mut() {
+            *name = item(doc, holder)
+                .map(|clip| clip.name.clone())
+                .filter(|name| !name.is_empty());
+        }
+        path.push((parent, None));
+        at = parent;
+    }
+    path.reverse();
+    path.into_iter()
+        .filter_map(|(id, name)| {
+            let name = match name {
+                Some(name) => name,
+                None => doc.sequences.get(id)?.name.clone(),
+            };
+            Some((id, name))
+        })
+        .collect()
+}
+
 /// A lane by id.
 pub fn lane(doc: &Model, id: LaneId) -> Option<&Lane> {
     doc.lanes.get(id).map(|lane| &**lane)

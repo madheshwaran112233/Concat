@@ -104,6 +104,35 @@ pub fn register() {
     log::debug!("fonts: {} fallback families registered", registered.len());
 }
 
+/// Registers the user's own installed font files with the window, so
+/// the font picker can draw each family's name in its own face.
+/// Without this only the base and system faces are in the collection
+/// and an imported family previews in a fallback face. Each path is
+/// registered once per run; a file that will not read is passed over.
+pub fn register_files<'a>(paths: impl IntoIterator<Item = &'a str>) {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    static DONE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let mut done = DONE.lock().unwrap_or_else(|held| held.into_inner());
+    let done = done.get_or_insert_with(HashSet::new);
+    let fresh: Vec<&str> = paths
+        .into_iter()
+        .filter(|path| done.insert((*path).to_owned()))
+        .collect();
+    if fresh.is_empty() {
+        return;
+    }
+    let mut collection = slint::fontique_012::shared_collection();
+    for path in fresh {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                collection.register_fonts(fontique::Blob::new(Arc::new(bytes)), None);
+            }
+            Err(error) => log::warn!("fonts: {path} would not read for the picker: {error}"),
+        }
+    }
+}
+
 /// Registers the base fonts with `collection`, and puts Inter on the
 /// Cyrillic and Greek fallback lists, behind whatever the machine has.
 /// What was added: each family with its faces, once per file.
