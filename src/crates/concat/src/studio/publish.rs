@@ -65,10 +65,15 @@ impl Studio {
                 preset.id.hash(&mut hasher);
                 preset.name.hash(&mut hasher);
             }
+            self.user_media_query.hash(&mut hasher);
+            // The cards too: a custom package's card is drawn after
+            // it loads, and without this the page kept the blank
+            // art it first built until the category changed.
             let stamp = (
                 Catalogue::builtin() as *const Catalogue as usize,
                 self.user_media_category,
                 hasher.finish(),
+                self.cards_drawn,
             );
             if self.user_media_stamp.borrow().as_ref() != Some(&stamp) {
                 *self.user_media_stamp.borrow_mut() = Some(stamp);
@@ -501,13 +506,29 @@ impl Studio {
         editor.set_library_audition(self.audition_of().unwrap_or("").into());
         editor.set_inspector_jump_tab(self.inspector_jump.1.into());
         editor.set_inspector_jump_section(self.inspector_jump.2.into());
+        // Inside a compound clip the showing sequence has no tab: no
+        // tab reads as current, and the breadcrumb over the lanes
+        // says where the edit is and how to get back.
         let active = doc
             .view
             .tabs
             .iter()
             .position(|id| Some(*id) == doc_view::showing(doc))
-            .unwrap_or(0);
-        editor.set_timeline_current_tab(active as i32);
+            .map_or(-1, |at| at as i32);
+        editor.set_timeline_current_tab(active);
+        let path: Vec<SharedString> = doc_view::compound_path(doc)
+            .into_iter()
+            .map(|(_, name)| name.into())
+            .collect();
+        let shown = editor.get_compound_path();
+        let same = shown.row_count() == path.len()
+            && path
+                .iter()
+                .enumerate()
+                .all(|(row, name)| shown.row_data(row).as_ref() == Some(name));
+        if !same {
+            editor.set_compound_path(slint::ModelRc::new(VecModel::from(path)));
+        }
         editor.set_playhead(self.playhead);
         sync(&models.key_marks, self.key_marks());
         editor.set_scroll_left(self.lanes.scroll_left);

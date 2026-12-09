@@ -72,19 +72,26 @@ impl Studio {
                 log::warn!(
                     "fonts: {file_name} could not be copied into Concat's fonts; it is not imported"
                 );
-                self.notify(&tf("studio.notAFont", &[&path.display()]), true);
+                self.notify(&tf("studio.fontNotCopied", &[&path.display()]), true);
                 continue;
             };
             log::info!("fonts: imported {file_name} · {}", families.join(", "));
             let file = installed.to_string_lossy().into_owned();
             for family in families {
-                if !self.installed_fonts.iter().any(|(held, _)| *held == family) {
+                if !self
+                    .installed_fonts
+                    .iter()
+                    .any(|held| held == &(family.clone(), file.clone()))
+                {
                     self.installed_fonts.push((family.clone(), file.clone()));
                 }
                 self.ensure_font(&family);
                 first.get_or_insert(family);
             }
         }
+        // In the window's collection too, so the picker previews the
+        // new family in its own face from this session on.
+        crate::fonts::register_files(self.installed_fonts.iter().map(|(_, path)| path.as_str()));
         if let Some(family) = first {
             self.notify(&tf("studio.fontImported", &[&family]), false);
             if self.sole_selection().is_some() {
@@ -94,22 +101,33 @@ impl Studio {
         }
     }
 
-    /// Registers the file behind one of the app's installed families on the
-    /// project, once, so the painter - which reads a project's fonts and
-    /// the system's, and nothing else - finds it. Nothing for a family the
-    /// project already carries, or one that is not the app's to register.
+    /// Registers every file behind one of the app's installed families
+    /// on the project - a weight each, or the painter only sees the
+    /// first - so the painter, which reads a project's fonts and the
+    /// system's and nothing else, finds the whole family. Files the
+    /// project already carries are left; a family that is not the
+    /// app's to register does nothing. The name matches as the picker
+    /// lists it, without regard to case or quotes.
     pub(super) fn ensure_font(&mut self, family: &str) {
-        let family = family.trim().trim_matches('"');
-        let carried =
-            self.session.is_some() && self.doc().fonts.iter().any(|font| font.family == family);
-        if carried {
-            return;
-        }
-        let Some((_, path)) = self.installed_fonts.iter().find(|(held, _)| held == family) else {
-            return;
+        let family = family.trim().trim_matches('"').trim_matches('\'');
+        let carried: Vec<String> = if self.session.is_some() {
+            self.doc()
+                .fonts
+                .iter()
+                .map(|font| font.path.clone())
+                .collect()
+        } else {
+            Vec::new()
         };
-        let (family, path) = (family.to_owned(), path.clone());
-        self.apply(Command::AddFont { family, path });
+        let files: Vec<(String, String)> = self
+            .installed_fonts
+            .iter()
+            .filter(|(held, path)| held.eq_ignore_ascii_case(family) && !carried.contains(path))
+            .cloned()
+            .collect();
+        for (family, path) in files {
+            self.apply(Command::AddFont { family, path });
+        }
     }
 
     pub fn clip_set_colour(&mut self, field: ClipTextField, value: slint::Color) {

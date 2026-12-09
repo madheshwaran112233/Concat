@@ -6,6 +6,19 @@ use concat_doc::model::{CutIn, MediaKind};
 
 use super::*;
 
+/// The transition the inspector is showing; see
+/// [`Studio::inspector_transition`].
+pub(super) struct InspectorTransition {
+    pub clip_id: String,
+    pub effect: Effect,
+    pub duration: f64,
+    /// A transition clip of its own, rather than a cut's transition in.
+    pub layer: bool,
+    pub into: String,
+    /// A transition clip's strength; a cut's is always whole.
+    pub opacity: f64,
+}
+
 impl Studio {
     // ── placing things ──
 
@@ -97,6 +110,24 @@ impl Studio {
                 duration: TRANSITION_DURATION,
                 row: 0,
             }),
+            // A saved transition preset dragged from User Media: a
+            // transition clip with its knobs, as a click places it.
+            "transition-preset" => {
+                let preset = self.clip_presets.iter().find(|held| held.id == id)?;
+                let duration = preset
+                    .clips
+                    .first()
+                    .map(|held| doc_view::len_s(&held.clip) as f32)
+                    .unwrap_or(TRANSITION_DURATION);
+                Some(DropPlan {
+                    kind: ClipKind::Transition,
+                    label: label.to_owned(),
+                    media: format!("transition-preset:{id}"),
+                    start: 0.0,
+                    duration,
+                    row: 0,
+                })
+            }
             // A sound effect dragged from the Effects page's sound shelf:
             // a sound layer over a span, treating everything heard there.
             // The package id rides in `media`, as a filter's does.
@@ -131,7 +162,7 @@ impl Studio {
             .max(0.0);
         // A transition near a cut is centred on it, as `place_transition`
         // will lay it, so the ghost is where the clip lands.
-        if plan.media.starts_with("transition:") {
+        if plan.media.starts_with("transition:") || plan.media.starts_with("transition-preset:") {
             let half = f64::from(plan.duration) / 2.0;
             if let Some(cut) = self.nearest_cut(f64::from(plan.start), half) {
                 plan.start = (cut - half).max(0.0) as f32;
@@ -162,6 +193,10 @@ impl Studio {
         };
         if let Some(card) = plan.media.strip_prefix("sound:") {
             self.place_card(card, Some(lane.to_string()), f64::from(plan.start));
+            return;
+        }
+        if let Some(preset) = plan.media.strip_prefix("transition-preset:") {
+            self.place_transition_preset(preset, Some(lane), f64::from(plan.start));
             return;
         }
         if let Some(transition) = plan.media.strip_prefix("transition:") {
@@ -229,6 +264,10 @@ impl Studio {
         let seconds = f64::from(self.playhead.max(0.0));
         if let Some(card) = plan.media.strip_prefix("sound:") {
             self.place_card(card, None, seconds);
+            return;
+        }
+        if let Some(preset) = plan.media.strip_prefix("transition-preset:") {
+            self.place_transition_preset(preset, None, seconds);
             return;
         }
         if let Some(transition) = plan.media.strip_prefix("transition:") {
@@ -474,8 +513,19 @@ impl Studio {
             self.notify(&t("studio.selectVideoImageText"), true);
             return;
         }
-        if !video && first == Kind::Image {
-            self.notify(&t("studio.stillHasNoSound"), true);
+        // Sound goes on what sounds: a clip with sound of its own, or
+        // a sound layer over the mix. On a title, shape, picture layer
+        // or transition the filter landed in a chain nothing renders,
+        // and the card read as one that did nothing.
+        if !video && !matches!(first, Kind::Video | Kind::Audio | Kind::SoundLayer) {
+            self.notify(
+                &t(if first == Kind::Image {
+                    "studio.stillHasNoSound"
+                } else {
+                    "studio.selectClipTimelineFirst"
+                }),
+                true,
+            );
             return;
         }
         let mut commands: Vec<Command> = ids
@@ -619,7 +669,7 @@ impl Studio {
     /// length, from `at` over the shot there otherwise. On `lane` when that
     /// lane is free over its span; over the picture otherwise, where a
     /// layer goes, since a transition acts on what is beneath it.
-    fn place_transition(
+    pub(super) fn place_transition(
         &mut self,
         id: &str,
         label: &str,
@@ -684,78 +734,155 @@ impl Studio {
         self.sole_selection()
     }
 
-    /// Takes the transition off its clip, leaving a plain cut.
+    /// The transition the inspector shows, however it was picked: a cut
+    /// picked on its seam, a transition clip picked as a clip, or the
+    /// transition riding into the one selected clip. Before this, only
+    /// the seam showed a panel - a transition placed from the library
+    /// is a clip of its own, and selecting it showed no knobs at all.
+    pub(super) fn inspector_transition(&self) -> Option<InspectorTransition> {
+        let clip_id = self.transition_target()?;
+        let clip = self.clip(&clip_id)?;
+        if let Content::Transition(effect) = &clip.content {
+            return Some(InspectorTransition {
+                clip_id,
+                effect: effect.clone(),
+                duration: doc_view::len_s(clip),
+                layer: true,
+                into: String::new(),
+                opacity: clip.picture.opacity.value,
+            });
+        }
+        let cut = clip.cut_in.as_ref()?;
+        Some(InspectorTransition {
+            clip_id,
+            effect: cut.effect.clone(),
+            duration: doc_view::len_secs(cut.len),
+            layer: false,
+            into: clip.name.clone(),
+            opacity: 1.0,
+        })
+    }
+
+    /// Takes the transition off: a cut's leaves a plain cut, a
+    /// transition clip goes whole.
     pub fn remove_transition(&mut self) {
-        let Some(item) = self.transition_target().and_then(|id| doc_view::parse(&id)) else {
+        let Some(target) = self.inspector_transition() else {
+            return;
+        };
+        let Some(item) = doc_view::parse::<ItemId>(&target.clip_id) else {
             return;
         };
         self.transition_selected = None;
-        self.apply(Command::UpdateClip {
-            item,
-            patch: ItemPatch {
-                cut_in: Some(None),
-                ..ItemPatch::default()
-            },
-        });
+        if target.layer {
+            self.selection.clear();
+            self.apply(Command::RemoveClips {
+                items: vec![item],
+                ripple: false,
+            });
+        } else {
+            self.apply(Command::UpdateClip {
+                item,
+                patch: ItemPatch {
+                    cut_in: Some(None),
+                    ..ItemPatch::default()
+                },
+            });
+        }
     }
 
     /// Every knob of the selected transition back to its default,
     /// speed and turn included; the duration stays.
     pub fn reset_transition(&mut self) {
-        let Some(item) = self.transition_target().and_then(|id| doc_view::parse(&id)) else {
+        let Some(target) = self.inspector_transition() else {
             return;
         };
-        let Some(existing) = self
-            .transition_target()
-            .and_then(|id| self.clip(&id).and_then(|clip| clip.cut_in.clone()))
-        else {
+        let Some(item) = doc_view::parse::<ItemId>(&target.clip_id) else {
             return;
         };
-        let mut effect = existing.effect.clone();
+        let mut effect = target.effect.clone();
         effect.params.clear();
-        self.apply(Command::UpdateClip {
-            item,
-            patch: ItemPatch {
+        let patch = if target.layer {
+            ItemPatch {
+                transition: Some(effect),
+                ..ItemPatch::default()
+            }
+        } else {
+            ItemPatch {
                 cut_in: Some(Some(CutIn {
                     effect,
-                    len: existing.len,
+                    len: doc_view::len(target.duration),
                 })),
                 ..ItemPatch::default()
-            },
-        });
+            }
+        };
+        self.apply(Command::UpdateClip { item, patch });
     }
 
-    /// Sets the selected clip's transition to `seconds`, clamped to what
-    /// the cut can actually support - the same ceiling `apply_transition`
-    /// enforces, kept here so a drag on the timeline can never ask for more
-    /// than the render will give it.
+    /// Sets the selected transition to `seconds`: a cut's, clamped to
+    /// what the cut can support, or a transition clip's own length,
+    /// trimmed at its tail and stopping at whatever is beside it.
     pub fn set_transition_duration(&mut self, seconds: f64) {
-        let Some(clip_id) = self.transition_target() else {
+        let Some(target) = self.inspector_transition() else {
             return;
         };
-        self.set_clip_transition_duration(&clip_id, seconds);
+        if !target.layer {
+            self.set_clip_transition_duration(&target.clip_id, seconds);
+            return;
+        }
+        let Some(item) = doc_view::parse::<ItemId>(&target.clip_id) else {
+            return;
+        };
+        let wanted = seconds.clamp(0.05, 30.0);
+        let delta = wanted - target.duration;
+        if delta.abs() < 1e-4 {
+            return;
+        }
+        self.apply_within(
+            &format!("transition-duration:{}", target.clip_id),
+            Command::TrimClip {
+                item,
+                edge: TrimEdge::Tail,
+                delta: doc_view::dur(delta),
+                ripple: false,
+            },
+        );
     }
 
     /// Sets one of the selected transition's own knobs, held inside the
     /// range its package gives it. A knob the package does not have is
     /// refused rather than stored.
     pub fn set_transition_param(&mut self, key: &str, value: f64) {
-        let Some(clip_id) = self.transition_target() else {
+        let Some(target) = self.inspector_transition() else {
             return;
         };
-        let Some(item) = doc_view::parse::<ItemId>(&clip_id) else {
+        let Some(item) = doc_view::parse::<ItemId>(&target.clip_id) else {
             return;
         };
-        let Some(existing) = self.clip(&clip_id).and_then(|clip| clip.cut_in.clone()) else {
+        // A transition clip's strength is its opacity, the Layer
+        // section's knob, offered in the transition panel too.
+        if key == "transition-strength" && target.layer {
+            if !value.is_finite() {
+                return;
+            }
+            self.apply_within(
+                &format!("transition-knob:{}:{key}", target.clip_id),
+                Command::UpdateClip {
+                    item,
+                    patch: ItemPatch {
+                        opacity: Some((value / 100.0).clamp(0.0, 1.0)),
+                        ..ItemPatch::default()
+                    },
+                },
+            );
             return;
-        };
+        }
         // The reserved speed/turn keys every transition answers to, or a
         // knob its package declares; anything else is refused.
         let range = match key {
             concat_effects::catalogue::TRANSITION_SPEED => Some((0.25, 3.0)),
             concat_effects::catalogue::TRANSITION_TURN => Some((0.0, 5.0)),
             _ => Catalogue::builtin()
-                .get(&existing.effect.package)
+                .get(&target.effect.package)
                 .and_then(|package| package.manifest.param(key).cloned())
                 .map(|param| (param.min, param.max)),
         };
@@ -765,21 +892,26 @@ impl Studio {
         if !value.is_finite() {
             return;
         }
-        let mut effect = existing.effect.clone();
+        let mut effect = target.effect.clone();
         doc_view::set_param(&mut effect, key, value.clamp(min, max));
+        let patch = if target.layer {
+            ItemPatch {
+                transition: Some(effect),
+                ..ItemPatch::default()
+            }
+        } else {
+            ItemPatch {
+                cut_in: Some(Some(CutIn {
+                    effect,
+                    len: doc_view::len(target.duration),
+                })),
+                ..ItemPatch::default()
+            }
+        };
         // One undo step a drag, not one a tick of it.
         self.apply_within(
-            &format!("transition-knob:{clip_id}:{key}"),
-            Command::UpdateClip {
-                item,
-                patch: ItemPatch {
-                    cut_in: Some(Some(CutIn {
-                        effect,
-                        len: existing.len,
-                    })),
-                    ..ItemPatch::default()
-                },
-            },
+            &format!("transition-knob:{}:{key}", target.clip_id),
+            Command::UpdateClip { item, patch },
         );
     }
 

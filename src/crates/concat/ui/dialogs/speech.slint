@@ -73,6 +73,8 @@ export struct SpeechSheetData {
     /// Seconds into that sample the speaking starts.
     reference-start: float,
     running: bool,
+    /// A read has finished this session: Regenerate shows only then.
+    generated: bool,
     /// 0..1: where the read surely is.
     progress: float,
     /// Where the step under way leaves the bar, 0..1.
@@ -425,6 +427,29 @@ export component SpeechForm inherits VerticalLayout {
             font-size: Theme.fs-sm;
             wrap: word-wrap;
         }
+        // Strength colours the whole-generation emotion on every
+        // model, and the inline tags on Chatterbox, so it sits with
+        // the emotion picker rather than inside the tag list.
+        DialogRow {
+            label: I18n.t("speech.emotionStrength");
+            Rail {
+                value <=> root.emotion-v;
+                minimum: 0;
+                maximum: 1.5;
+                step: 0.05;
+                default-value: 1;
+                changed(v) => { Speech.emotion-strength-changed(v); }
+            }
+            Text {
+                width: 52px;
+                text: "\{Math.round(root.emotion-v * 100)}%";
+                color: Theme.fg-muted;
+                font-family: Theme.font-technical;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+        }
 
         // Emotion tags: native ones the model reads, the rest mapped to
         // delivery (temperature, pitch, tempo, gain) per segment.
@@ -490,26 +515,6 @@ export component SpeechForm inherits VerticalLayout {
             }
             HorizontalLayout { spacing: 6px; alignment: start;
                 for tag in ["[louder]","[questioning]","[telling]","[disgust]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
-            }
-            DialogRow {
-                label: I18n.t("speech.emotionStrength");
-                Rail {
-                    value <=> root.emotion-v;
-                    minimum: 0;
-                    maximum: 1.5;
-                    step: 0.05;
-                    default-value: 1;
-                    changed(v) => { Speech.emotion-strength-changed(v); }
-                }
-                Text {
-                    width: 52px;
-                    text: "\{Math.round(root.emotion-v * 100)}%";
-                    color: Theme.fg-muted;
-                    font-family: Theme.font-technical;
-                    font-size: Theme.fs-sm;
-                    vertical-alignment: center;
-                    horizontal-alignment: right;
-                }
             }
             DialogRow {
                 label: I18n.t("speech.stability");
@@ -850,7 +855,7 @@ export component SpeechForm inherits VerticalLayout {
                 enabled: root.data.ready && root.data.text != "" && root.has-reference && root.has-voice;
                 clicked => { Speech.begin(); }
             }
-            Button {
+            if root.data.generated: Button {
                 large: true;
                 ghost: true;
                 label: I18n.t("speech.regenerate");

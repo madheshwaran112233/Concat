@@ -342,6 +342,10 @@ pub(super) fn match_commands(source: &Item, copy: ItemId, shift: TickDur) -> Vec
         shape: doc_view::shape(source).cloned(),
         title,
         cut_in: Some(None),
+        transition: match &source.content {
+            Content::Transition(effect) => Some(shifted_effect(effect, shift)),
+            _ => None,
+        },
         volume: Some(source.sound.volume.value),
     };
     edits.push(Command::UpdateClip { item: copy, patch });

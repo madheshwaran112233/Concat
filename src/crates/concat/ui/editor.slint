@@ -154,6 +154,9 @@ export global Editor {
     in-out property <int> user-category;
     callback library-user-category-changed(index: int);
     callback library-apply-user-media(kind: string, id: string, label: string);
+    callback library-import-user-media();
+    callback library-import-user-media-folder();
+    callback library-user-search-changed(text: string);
 
     // ── the inspector ──
     in-out property <SelectedClipData> selected-clip;
@@ -362,10 +365,15 @@ export global Editor {
     callback transition-reset();
     callback transition-duration-set(seconds: float);
     callback transition-param-set(key: string, value: float);
+    callback transition-save-preset();
 
     // ── the timeline ──
     in-out property <[TimelineTabData]> timeline-tabs;
     in-out property <int> timeline-current-tab;
+    /// The breadcrumb over a compound clip's inside: ancestor timeline
+    /// names, root first, the showing one last. One entry - or none -
+    /// on a timeline of its own, where no breadcrumb shows.
+    in-out property <[string]> compound-path;
     in-out property <[TrackData]> tracks;
     in-out property <[ClipData]> clips;
     in-out property <TimelineTool> tool;
@@ -511,6 +519,14 @@ export global Editor {
     /// system that keeps it from the app tends to hand over zeros.
     in-out property <bool> record-silent;
     callback add-track(bottom: bool);
+    /// Remove every empty track of the timeline showing, as one step.
+    callback remove-empty-tracks();
+    /// A breadcrumb segment over a compound clip's inside: back to
+    /// the ancestor at this place in `compound-path`.
+    callback compound-back-to(index: int);
+    /// A clip double-clicked on the lanes: a compound clip opens its
+    /// inside; anything else is left as the click left it.
+    callback clip-double-clicked(id: string);
     callback zoom-to-fit(width: length);
     callback zoom(factor: float, anchor-seconds: float);
     /// The lanes are this wide on screen now, in logical pixels: what

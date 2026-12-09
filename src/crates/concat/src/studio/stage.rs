@@ -165,7 +165,8 @@ impl Studio {
     }
 
     pub fn stage_items(&self) -> Vec<StageItemData> {
-        self.stage_clips()
+        let mut items: Vec<StageItemData> = self
+            .stage_clips()
             .into_iter()
             .map(|(id, clip)| {
                 let footprint = self.footprint(clip);
@@ -203,18 +204,73 @@ impl Studio {
                 }
                 item
             })
-            .collect()
+            .collect();
+        // A treatment layer has no picture for the stage to box, but
+        // its mask is placed on the whole frame and needs its outline
+        // and grips there like any clip's: without this entry the
+        // Mask section's numbers were the only way to move it, and
+        // the monitor never showed where it cut. The overlay draws
+        // only the mask for a layer kind, no transform box.
+        if self.selection.len() == 1
+            && let Some(id) = self.selection.first()
+            && let Some(clip) = self.clip(id)
+            && self.kind(clip) == Kind::Layer
+        {
+            let playhead = doc_view::tick(f64::from(self.playhead));
+            if doc_view::lane(self.doc(), clip.lane).is_some_and(|lane| lane.visible)
+                && clip.start <= playhead
+                && playhead < doc_view::end(clip)
+                && let Some(frame) = self.mask_frame(clip)
+            {
+                let grips = frame.grips().map(|grip| frame.fraction(grip));
+                let mut item = StageItemData {
+                    id: id.as_str().into(),
+                    kind: kind_of(self.doc(), clip),
+                    selected: true,
+                    cx: 0.5,
+                    cy: 0.5,
+                    w: 1.0,
+                    h: 1.0,
+                    mask: concat_core::mask::MaskShape::ALL
+                        .iter()
+                        .position(|shape| *shape == frame.mask.shape)
+                        .map_or(-1, |index| index as i32),
+                    mask_path: frame.outline().into(),
+                    ..Default::default()
+                };
+                (item.mask_cx, item.mask_cy) = grips[0];
+                (item.mask_wx, item.mask_wy) = grips[1];
+                (item.mask_hx, item.mask_hy) = grips[2];
+                (item.mask_kx, item.mask_ky) = grips[3];
+                (item.mask_rx, item.mask_ry) = grips[4];
+                (item.mask_fx, item.mask_fy) = grips[5];
+                items.push(item);
+            }
+        }
+        items
     }
 
     /// The clip's mask placed in the frame at the playhead, its keyed
-    /// numbers at their ride's values; None for a clip with no mask or one
-    /// that is not a picture.
+    /// numbers at their ride's values; None for a clip with no mask or
+    /// one a mask cannot cut. A treatment layer's mask sits on the
+    /// whole output frame, as the compositor places it.
     fn mask_frame(&self, clip: &Item) -> Option<MaskFrame> {
-        if !self.kind(clip).is_visual() {
+        let kind = self.kind(clip);
+        if !kind.can_mask() {
             return None;
         }
         let at = at_playhead(clip, self.playhead);
         let mask = masking::MaskAt::of(self.current_mask(clip)?, at)?;
+        if kind == Kind::Layer {
+            let whole = Footprint {
+                cx: 0.5,
+                cy: 0.5,
+                w: 1.0,
+                h: 1.0,
+                rotation: 0.0,
+            };
+            return Some(MaskFrame::new(mask, &whole, self.output_size(), (1.0, 1.0)));
+        }
         Some(MaskFrame::new(
             mask,
             &self.footprint(clip),

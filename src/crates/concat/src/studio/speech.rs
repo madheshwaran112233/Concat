@@ -87,7 +87,7 @@ impl Studio {
         const TRIAL_SIDE: u32 = 512;
         /// How long that trial may take before the package is refused.
         const TRIAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-        let dir = self.host.dirs.effects();
+        let dir = self.host.dirs.ensure_effects();
         // Looks an earlier build imported, onto the format 2 look first.
         for id in concat_effects::looks::upgrade(&dir) {
             log::info!("effects: the imported look {id} now reads its table in light");
@@ -119,6 +119,15 @@ impl Studio {
         for error in &errors {
             log::warn!("effects: an imported package was refused: {error}; it is not offered");
         }
+        let custom = Catalogue::builtin()
+            .packages()
+            .filter(|package| package.folder.is_some())
+            .count();
+        log::info!(
+            "effects: {custom} custom package(s) loaded from {}, {} refused",
+            dir.display(),
+            errors.len()
+        );
         // Every picture package's card: those drawn before are read as the
         // shelves need them, the rest drawn on a thread of their own.
         self.plan_cards();
@@ -136,12 +145,11 @@ impl Studio {
             };
             self.notify(&message, true);
         } else if announce {
-            let count = Catalogue::builtin()
-                .packages()
-                .filter(|package| package.folder.is_some())
-                .count();
             self.notify(
-                &tf("studio.loadedCustomPackagesFrom", &[&count, &dir.display()]),
+                &tf(
+                    "studio.loadedCustomPackagesFrom",
+                    &[&custom, &dir.display()],
+                ),
                 false,
             );
         }
@@ -170,16 +178,29 @@ impl Studio {
     }
 
     /// One tick of the watch: whether the catalogue was rebuilt.
+    /// The fonts folder is polled on the same tick, so a font
+    /// dropped into it while the app runs joins the picker too.
     fn poll_packages(&mut self) -> bool {
+        let fonts_now = presets::fonts_stamp(&self.host.dirs);
+        let fonts_changed = fonts_now != self.fonts_seen;
+        if fonts_changed {
+            self.fonts_seen = fonts_now;
+            self.installed_fonts = presets::installed_fonts(&self.host.dirs);
+            log::info!(
+                "fonts: {} installed family(ies) in {}",
+                self.installed_fonts.len(),
+                presets::fonts_dir(&self.host.dirs).display()
+            );
+        }
         let now = concat_effects::package_stamp(&self.host.dirs.effects());
         if now == self.packages_seen {
             self.packages_pending = None;
-            return false;
+            return fonts_changed;
         }
         if self.packages_pending != Some(now) {
             // Seen once; a copy may still be in progress. Next tick decides.
             self.packages_pending = Some(now);
-            return false;
+            return fonts_changed;
         }
         self.reload_packages(true);
         true
