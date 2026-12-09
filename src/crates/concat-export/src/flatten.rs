@@ -13,7 +13,8 @@
 //!
 //! Titles and shapes are not flattened here: they are drawn to pictures
 //! by the host and join the list as stills (`concat-host`'s titles).
-//! Nested sequences are not drawn yet.
+//! A compound clip is opened into the clips inside it, placed where
+//! it sits; see [`expand`].
 
 use std::path::Path;
 
@@ -55,10 +56,62 @@ pub fn clips_of(
     only: Option<&[ItemId]>,
     project_dir: Option<&Path>,
 ) -> Vec<ExportClip> {
+    let mut out = Vec::new();
+    let mut track = 0;
+    expand(
+        model,
+        sequence,
+        only,
+        project_dir,
+        &Place {
+            shift: 0.0,
+            rate: 1.0,
+            window: None,
+            masks: Vec::new(),
+            hidden: false,
+            muted: false,
+            depth: 0,
+        },
+        &mut track,
+        &mut out,
+    );
+    out
+}
+
+/// Where a sequence's clips land in the output: `start` in the sequence
+/// is `shift + start / rate` out here, kept inside `window` when a
+/// compound clip's span bounds it, cut by the compound's own `masks`,
+/// and hidden or muted with the lane the compound sits on.
+struct Place {
+    shift: f64,
+    rate: f64,
+    window: Option<(f64, f64)>,
+    masks: Vec<RidingMask>,
+    hidden: bool,
+    muted: bool,
+    depth: usize,
+}
+
+/// One sequence's items as [`ExportClip`]s, compound clips opened into
+/// the clips inside them, in lane order from the bottom. Tracks are
+/// handed out in that order as lanes are met - a compound's inner lanes
+/// take the places above its own lane and below the lane above it - so
+/// the stack order survives the opening. Titles and shapes are left
+/// out at every depth; the host draws those.
+#[allow(clippy::too_many_arguments)]
+fn expand(
+    model: &Model,
+    sequence: SequenceId,
+    only: Option<&[ItemId]>,
+    project_dir: Option<&Path>,
+    place: &Place,
+    track: &mut usize,
+    out: &mut Vec<ExportClip>,
+) {
     let wanted = |id: ItemId| only.is_none_or(|only| only.contains(&id));
     let lanes: Vec<LaneId> = model.lanes.index().of(sequence).map(|(id, _)| id).collect();
     let Some(seq) = model.sequences.get(sequence) else {
-        return Vec::new();
+        return;
     };
     // The lowest lane with a picture on it: where the backgrounds draw.
     let ground = lanes.iter().position(|lane| {
@@ -70,15 +123,20 @@ pub fn clips_of(
                     .is_some_and(|item| is_picture(model, item))
         })
     });
-    let mut out = Vec::new();
     for (index, lane_id) in lanes.iter().enumerate() {
         let Some(lane) = model.lanes.get(*lane_id) else {
             continue;
         };
+        let lane_track = *track;
+        *track += 1;
         for (id, _, _) in model.items.index().on_lane(*lane_id) {
             let Some(item) = model.items.get(id).filter(|_| wanted(id)) else {
                 continue;
             };
+            if let Content::Nest(nest) = &item.content {
+                open_nest(model, item, nest, lane, place, project_dir, track, out);
+                continue;
+            }
             let backdrop = if ground == Some(index) {
                 item.picture
                     .background
@@ -88,15 +146,122 @@ pub fn clips_of(
             } else {
                 None
             };
-            if let Some(mut clip) = clip_of(model, item, index, project_dir) {
-                clip.hidden |= !lane.visible;
-                clip.muted |= lane.muted;
+            if let Some(mut clip) = clip_of(model, item, lane_track, project_dir) {
+                clip.hidden |= !lane.visible || place.hidden;
+                clip.muted |= lane.muted || place.muted;
                 clip.backdrop = backdrop.filter(|_| clip.kind.is_visual());
-                out.push(clip);
+                if placed(&mut clip, place) {
+                    out.push(clip);
+                }
             }
         }
     }
-    out
+}
+
+/// A compound clip opened: the clips inside it, placed where the
+/// compound sits. Only a compound playing forward at one pace opens -
+/// a keyed or reversed one is left undrawn, as every compound was
+/// before compounds could be made - and nesting stops at a depth no
+/// document the commands make can reach, against a cycle a damaged
+/// file might hold.
+#[allow(clippy::too_many_arguments)]
+fn open_nest(
+    model: &Model,
+    item: &Item,
+    nest: &concat_doc::model::Nest,
+    lane: &concat_doc::model::Lane,
+    place: &Place,
+    project_dir: Option<&Path>,
+    track: &mut usize,
+    out: &mut Vec<ExportClip>,
+) {
+    if place.depth >= 16 {
+        return;
+    }
+    let TimeMap::Linear { speed, .. } = &nest.time else {
+        return;
+    };
+    let speed = speed.display();
+    if speed <= 0.0 || !speed.is_finite() {
+        return;
+    }
+    let Some(source_in) = nest.time.source_of(item.offset) else {
+        return;
+    };
+    let start = place.shift + secs(item.start) / place.rate;
+    let end = place.shift + secs(item.start + item.len) / place.rate;
+    let window = match place.window {
+        Some((from, to)) => (from.max(start), to.min(end)),
+        None => (start, end),
+    };
+    if window.1 <= window.0 {
+        return;
+    }
+    // The compound's own masks cut everything inside it: joined onto
+    // each inner clip's list, the first that cuts intersecting rather
+    // than adding, since what is kept is what both keep.
+    let mut outer = place.masks.clone();
+    let mut first = true;
+    for mut mask in masks(item) {
+        if first && mask.base.mode != EngineMode::None {
+            if mask.base.mode == EngineMode::Add {
+                mask.base.mode = EngineMode::Intersect;
+            }
+            first = false;
+        }
+        outer.push(mask);
+    }
+    let rate = place.rate * speed;
+    expand(
+        model,
+        nest.sequence,
+        None,
+        project_dir,
+        &Place {
+            shift: start - secs(source_in) / rate,
+            rate,
+            window: Some(window),
+            masks: outer,
+            hidden: place.hidden || !lane.visible,
+            muted: place.muted || lane.muted,
+            depth: place.depth + 1,
+        },
+        track,
+        out,
+    );
+}
+
+/// A flattened clip moved to where its sequence sits in the output,
+/// trimmed to the compound window bounding it. False when nothing of
+/// it is left inside.
+fn placed(clip: &mut ExportClip, place: &Place) -> bool {
+    clip.start = place.shift + clip.start / place.rate;
+    clip.duration /= place.rate;
+    clip.speed *= place.rate;
+    clip.fade_in /= place.rate;
+    clip.fade_out /= place.rate;
+    if let Some(transition) = &mut clip.transition {
+        transition.duration /= place.rate;
+    }
+    if clip.kind.is_visual() || clip.kind == ClipKind::Layer {
+        clip.masks.extend(place.masks.iter().cloned());
+    }
+    if let Some((from, to)) = place.window {
+        let end = clip.start + clip.duration;
+        if end <= from || clip.start >= to {
+            return false;
+        }
+        if clip.start < from {
+            let trimmed = from - clip.start;
+            clip.source_start += trimmed * clip.speed;
+            clip.start = from;
+            clip.duration -= trimmed;
+        }
+        if clip.start + clip.duration > to {
+            clip.duration = to - clip.start;
+        }
+    }
+    clip.duration > 0.0
 }
 
 /// Whether an item puts a picture of a file on the screen.
@@ -151,6 +316,7 @@ fn clip_of(
             effects: links(item, &item.effects),
             opacity: base(item, &item.picture.opacity),
             has_audio: Some(false),
+            masks: masks(item),
             ..blank(ClipKind::Layer)
         }),
         // A treatment of the sound: its filters over the mix for its span.

@@ -1,0 +1,24 @@
+[effect]
+id = "concat.podcast"
+name = "Podcast"
+kind = "audio"
+category = "Voice"
+order = 31
+intensity = "amount"
+aliases = ["podcast"]
+description = "Close, warm and polished, ready for a podcast."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+]
+chain = "highpass=f=70,equalizer=f=170:t=q:w=1.0:g={fixed(0.5 + 2 * strength, 2)},equalizer=f=3400:t=q:w=0.9:g={fixed(1 + 2.5 * strength, 2)},equalizer=f=10000:t=q:w=0.7:g={fixed(0.5 + 2 * strength, 2)},compand=attacks=0.010:decays=0.18:points=-80/-80|-30/-23|-16/-11|-6/-4|0/-1.5:soft-knee=5:gain=1,deesser=i=0.22:m=0.45:f=0.55,alimiter=limit=0.94:attack=5:release=60"

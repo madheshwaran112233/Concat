@@ -8,6 +8,16 @@ category = "Spin"
 order = 14
 description = "The two shots are neighbouring faces of a box that turns a quarter of the way round, with the turning-away face falling into shade."
 
+[[param]]
+key = "direction"
+label = "Direction"
+type = "enum"
+values = [0, 1, 2, 3]
+labels = ["Left", "Right", "Up", "Down"]
+default = 0
+min = 0
+max = 3
+
 [transition]
 fallback = "cross-fade"
 entry = "effect.wgsl"

@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.random-blocks"
+name = "Random Blocks"
+kind = "transition"
+category = "Wipe"
+order = 26
+intensity = "amount"
+description = "Blocks of the frame switch to the next shot in a random order."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

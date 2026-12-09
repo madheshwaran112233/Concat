@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.luma-fade"
+name = "Luma Fade"
+kind = "transition"
+category = "Dissolve"
+order = 22
+intensity = "amount"
+description = "The bright parts of the shot give way first, the shadows last."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

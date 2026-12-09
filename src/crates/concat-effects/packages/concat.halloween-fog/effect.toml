@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.halloween-fog"
+name = "Halloween Fog"
+kind = "transition"
+category = "Seasonal"
+order = 41
+intensity = "amount"
+description = "Cold fog rolls in, swallows the shot, and clears on the next."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

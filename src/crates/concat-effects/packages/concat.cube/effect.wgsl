@@ -8,6 +8,8 @@
 // little at the half-turn so its leading edge stays in frame.
 
 // Smoothstep's curve: leaves and lands with no jolt.
+struct Params { direction: f32 }
+
 fn ease(p: f32) -> f32 {
     let q = clamp(p, 0.0, 1.0);
     return q * q * (3.0 - 2.0 * q);
@@ -41,9 +43,13 @@ fn meet(s: vec2<f32>, corner: vec2<f32>, run: vec2<f32>, aspect: f32) -> vec4<f3
 
 fn transition(uv: vec2<f32>, progress: f32) -> vec4<f32> {
     let p = clamp(progress, 0.0, 1.0);
-    let turn = ease(p) * 1.57079633;
-    // Back off by up to a sixth, most at the half-turn.
-    let s = (uv - vec2<f32>(0.5)) * (1.0 + 0.2 * bell(p) * bell(p));
+    let choice = i32(round(clamp(params.direction, 0.0, 3.0)));
+    let flip = select(1.0, -1.0, choice == 1 || choice == 3);
+    let turn = ease(p) * 1.57079633 * flip;
+    // Back off by up to a sixth, most at the half-turn. Up and down turn
+    // about the sideways axis: the same box, transposed.
+    var s = (uv - vec2<f32>(0.5)) * (1.0 + 0.2 * bell(p) * bell(p));
+    if (choice >= 2) { s = s.yx; }
     let aspect = frame.size.x / frame.size.y;
     // The box, one face wide, centred half a face behind the front face,
     // turned by `turn` - its front face swinging left and away.
@@ -59,13 +65,13 @@ fn transition(uv: vec2<f32>, progress: f32) -> vec4<f32> {
     var depth = 1e9;
     if (a.z > 0.0) {
         let shade = mix(0.45, 1.0, a.w);
-        let f = from_at(a.xy);
+        let f = from_at(select(a.xy, a.yx, choice >= 2));
         colour = vec4<f32>(f.rgb * shade, f.a);
         depth = a.z;
     }
     if (b.z > 0.0 && b.z < depth) {
         let shade = mix(0.45, 1.0, b.w);
-        let t = to_at(b.xy);
+        let t = to_at(select(b.xy, b.yx, choice >= 2));
         colour = vec4<f32>(t.rgb * shade, t.a);
     }
     return colour;

@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.smoke"
+name = "Smoke"
+kind = "effect"
+category = "Particles"
+order = 40
+intensity = "amount"
+description = "Smoke drifting and curling across the picture."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

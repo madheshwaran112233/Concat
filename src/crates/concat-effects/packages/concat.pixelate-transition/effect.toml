@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.pixelate-transition"
+name = "Pixelate"
+kind = "transition"
+category = "Glitch"
+order = 24
+intensity = "amount"
+description = "The shot breaks into big pixels and sharpens back as the next."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.ink-transition"
+name = "Ink"
+kind = "transition"
+category = "Shapes"
+order = 34
+intensity = "amount"
+description = "Ink blooms through the shot and clears on the next."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

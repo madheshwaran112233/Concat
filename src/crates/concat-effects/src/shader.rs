@@ -194,6 +194,9 @@ struct Frame {
     time: f32,
     /// How far through the cut, 0 the outgoing picture, 1 the incoming one.
     progress: f32,
+    /// Generic direction turn (see TransitionPass::turn).
+    turn: f32,
+    pad: vec2<f32>,
 }
 
 @group(0) @binding(0) var from_texture: texture_2d<f32>;
@@ -210,6 +213,24 @@ struct Frame {
 fn sample(uv: vec2<f32>) -> vec4<f32> {
     return from_at(uv);
 }
+
+/// The uv the package's logic sees for a frame uv, turned by the generic
+/// direction control; sampling un-turns, so the pictures stay put and
+/// only the transition's travel turns.
+fn turn_uv(uv: vec2<f32>) -> vec2<f32> {
+    let mode = i32(frame.turn + 0.5);
+    if (mode == 1) { return vec2<f32>(1.0 - uv.x, uv.y); }
+    if (mode == 2) { return vec2<f32>(uv.x, 1.0 - uv.y); }
+    if (mode == 3) { return vec2<f32>(1.0 - uv.x, 1.0 - uv.y); }
+    if (mode == 4) { return vec2<f32>(uv.y, uv.x); }
+    if (mode == 5) { return vec2<f32>(1.0 - uv.y, 1.0 - uv.x); }
+    return uv;
+}
+
+fn unturn_uv(uv: vec2<f32>) -> vec2<f32> {
+    // Every turn above is its own inverse.
+    return turn_uv(uv);
+}
 "#;
 
 /// A transition's two pictures under the scene-linear contract.
@@ -217,12 +238,12 @@ const TRANSITION_SAMPLE_LINEAR: &str = r#"
 /// The outgoing picture's colour at `uv`, straight alpha, in the working
 /// space as it is (see an effect's `sample`).
 fn from_at(uv: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(from_texture, from_sampler, uv, 0.0);
+    return textureSampleLevel(from_texture, from_sampler, unturn_uv(uv), 0.0);
 }
 
 /// The incoming picture's colour at `uv`, likewise.
 fn to_at(uv: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(to_texture, to_sampler, uv, 0.0);
+    return textureSampleLevel(to_texture, to_sampler, unturn_uv(uv), 0.0);
 }
 "#;
 
@@ -844,7 +865,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 const TRANSITION_FRAGMENT_LINEAR: &str = r#"
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return transition(in.uv, frame.progress);
+    return transition(turn_uv(in.uv), frame.progress);
 }
 "#;
 
@@ -1847,6 +1868,7 @@ impl TransitionShader {
             source: Arc::clone(&self.source),
             params: self.params_bytes(values, params),
             progress,
+            turn: 0.0,
             lut,
             xfade: None,
         }

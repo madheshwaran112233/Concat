@@ -1,0 +1,33 @@
+format = 2
+
+[effect]
+id = "concat.diagonal-wipe"
+name = "Diagonal Wipe"
+kind = "transition"
+category = "Wipe"
+order = 20
+description = "A diagonal line sweeps in from a corner, the next shot behind it."
+
+[[param]]
+key = "direction"
+label = "Direction"
+type = "enum"
+values = [0, 1, 2, 3]
+labels = ["Top Left", "Top Right", "Bottom Left", "Bottom Right"]
+min = 0
+max = 3
+step = 1
+default = 0
+
+[[param]]
+key = "softness"
+label = "Softness"
+min = 0
+max = 100
+step = 1
+default = 20
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

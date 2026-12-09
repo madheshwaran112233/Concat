@@ -1,0 +1,13 @@
+format = 2
+
+[effect]
+id = "concat.page-curl"
+name = "Page Curl"
+kind = "transition"
+category = "3D"
+order = 22
+description = "The shot curls away from the corner with a soft rolled edge."
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

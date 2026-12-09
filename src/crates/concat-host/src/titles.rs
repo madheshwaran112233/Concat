@@ -580,6 +580,9 @@ impl Titles {
                 index,
                 visible,
                 word,
+                shift,
+                rate,
+                masks: outer_masks,
             } = placed;
             let slot = (
                 id,
@@ -627,7 +630,9 @@ impl Titles {
                 self.painted(project, key, painting, width, height)
                     .map(|(path, art)| (path, art, None))
             };
-            let base = picture_base(clip, index);
+            let mut base = picture_base(clip, index);
+            base.start = shift + base.start / rate;
+            base.duration /= rate;
             let (path, art, held) = match painted {
                 Ok(art) => art,
                 Err(error) => {
@@ -655,7 +660,11 @@ impl Titles {
                 // fades. Without them no In, Out or Loop played on any
                 // title, caption or shape.
                 motion: base.motion,
-                masks: concat_export::flatten::masks(clip),
+                masks: {
+                    let mut masks = concat_export::flatten::masks(clip);
+                    masks.extend(outer_masks);
+                    masks
+                },
                 fade_in: base.fade_in,
                 fade_out: base.fade_out,
                 flip_h: clip.picture.flip_h,
@@ -1063,6 +1072,13 @@ struct Placed<'a> {
     visible: bool,
     /// The word said in this share of the title, or none for the whole.
     word: Option<WordPart>,
+    /// Where its sequence sits in the output, for a title inside a
+    /// compound clip: its start out here is `shift + start / rate`.
+    shift: f64,
+    rate: f64,
+    /// The compound clips around it, their masks cutting it as they cut
+    /// everything inside them.
+    masks: Vec<concat_core::animate::RidingMask>,
 }
 
 /// One timed word's share of a title drawn a word at a time: which word,
@@ -1143,51 +1159,108 @@ fn placed(model: &Model) -> Vec<Placed<'_>> {
         return Vec::new();
     };
     let mut out = Vec::new();
+    placed_in(model, sequence, 0.0, 1.0, &[], true, 0, &mut out);
+    out
+}
+
+/// One sequence's items where they are drawn, compound clips opened
+/// into the titles and shapes inside them at the compound's place, as
+/// the flattener opens them for footage. A compound playing keyed or
+/// in reverse does not open, there or here.
+#[allow(clippy::too_many_arguments)]
+fn placed_in<'a>(
+    model: &'a Model,
+    sequence: concat_doc::model::SequenceId,
+    shift: f64,
+    rate: f64,
+    masks: &[concat_core::animate::RidingMask],
+    shown: bool,
+    depth: usize,
+    out: &mut Vec<Placed<'a>>,
+) {
     for (index, (lane_id, _)) in model.lanes.index().of(sequence).enumerate() {
-        let visible = model.lanes.get(lane_id).is_none_or(|lane| lane.visible);
+        let visible = shown && model.lanes.get(lane_id).is_none_or(|lane| lane.visible);
         // The captions along the lane that take a variety's colours in
         // turn, counted, and the colour the one before took.
         let (mut varied, mut before) = (0usize, None);
         for (id, _, _) in model.items.index().on_lane(lane_id) {
-            if let Some(item) = model.items.get(id) {
-                let item = item.as_ref();
-                let parts = match &item.content {
-                    Content::Title(title) => {
-                        let variety = title
-                            .word_looks
-                            .as_ref()
-                            .and_then(|looks| looks.variety.as_ref())
-                            .filter(|_| !title.words.is_empty());
-                        let tint = variety.and_then(|variety| {
-                            let pick = variety.pick(varied, before)?;
-                            varied += 1;
-                            before = Some(pick);
-                            variety.colors.get(pick).copied()
-                        });
-                        word_parts(item, title, tint)
+            let Some(item) = model.items.get(id) else {
+                continue;
+            };
+            let item = item.as_ref();
+            if let Content::Nest(nest) = &item.content {
+                if depth < 16
+                    && let concat_doc::model::TimeMap::Linear { speed, .. } = &nest.time
+                    && speed.display() > 0.0
+                    && let Some(source_in) = nest.time.source_of(item.offset)
+                {
+                    let rate = rate * speed.display();
+                    let mut outer = masks.to_vec();
+                    let mut first = true;
+                    for mut mask in concat_export::flatten::masks(item) {
+                        if first && mask.base.mode != concat_core::mask::MaskMode::None {
+                            if mask.base.mode == concat_core::mask::MaskMode::Add {
+                                mask.base.mode = concat_core::mask::MaskMode::Intersect;
+                            }
+                            first = false;
+                        }
+                        outer.push(mask);
                     }
-                    _ => Vec::new(),
-                };
-                if parts.is_empty() {
-                    out.push(Placed {
-                        id,
-                        item,
-                        index,
+                    placed_in(
+                        model,
+                        nest.sequence,
+                        shift + item.start.display_seconds() / (rate / speed.display())
+                            - source_in.display_seconds() / rate,
+                        rate,
+                        &outer,
                         visible,
-                        word: None,
-                    });
+                        depth + 1,
+                        out,
+                    );
                 }
-                out.extend(parts.into_iter().map(|part| Placed {
+                continue;
+            }
+            let parts = match &item.content {
+                Content::Title(title) => {
+                    let variety = title
+                        .word_looks
+                        .as_ref()
+                        .and_then(|looks| looks.variety.as_ref())
+                        .filter(|_| !title.words.is_empty());
+                    let tint = variety.and_then(|variety| {
+                        let pick = variety.pick(varied, before)?;
+                        varied += 1;
+                        before = Some(pick);
+                        variety.colors.get(pick).copied()
+                    });
+                    word_parts(item, title, tint)
+                }
+                _ => Vec::new(),
+            };
+            if parts.is_empty() {
+                out.push(Placed {
                     id,
                     item,
                     index,
                     visible,
-                    word: Some(part),
-                }));
+                    word: None,
+                    shift,
+                    rate,
+                    masks: masks.to_vec(),
+                });
             }
+            out.extend(parts.into_iter().map(|part| Placed {
+                id,
+                item,
+                index,
+                visible,
+                word: Some(part),
+                shift,
+                rate,
+                masks: masks.to_vec(),
+            }));
         }
     }
-    out
 }
 
 /// What a title or a shape shares with any picture of a file: its time,

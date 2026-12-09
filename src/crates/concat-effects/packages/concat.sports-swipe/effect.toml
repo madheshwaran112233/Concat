@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.sports-swipe"
+name = "Sports Swipe"
+kind = "transition"
+category = "Sports"
+order = 40
+intensity = "amount"
+description = "A bold diagonal swipe with speed lines, built for highlights."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

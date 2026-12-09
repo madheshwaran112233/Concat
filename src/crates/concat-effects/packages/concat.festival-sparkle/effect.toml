@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.festival-sparkle"
+name = "Festival Sparkle"
+kind = "transition"
+category = "Festivals"
+order = 40
+intensity = "amount"
+description = "Sparks and glitter burst across the cut."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

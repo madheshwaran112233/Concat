@@ -1,0 +1,13 @@
+format = 2
+
+[effect]
+id = "concat.rotate-transition"
+name = "Rotate"
+kind = "transition"
+category = "3D"
+order = 24
+description = "The shot turns away as the next turns in to take its place."
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

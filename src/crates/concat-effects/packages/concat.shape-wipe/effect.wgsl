@@ -62,6 +62,12 @@ fn shape(q: vec2<f32>, kind: i32) -> f32 {
     if (kind == 2) {
         return star(q);
     }
+    if (kind == 3) {
+        return abs(q.x) + abs(q.y) - 1.0;
+    }
+    if (kind == 4) {
+        return max(abs(q.x) * 0.9 + q.y * 0.55, -q.y) - 0.55;
+    }
     return circle(q);
 }
 
@@ -72,12 +78,18 @@ fn reach(kind: i32) -> f32 {
     if (kind == 2) {
         return 2.7;
     }
+    if (kind == 3) {
+        return 1.5;
+    }
+    if (kind == 4) {
+        return 2.2;
+    }
     return 1.0;
 }
 
 fn transition(uv: vec2<f32>, progress: f32) -> vec4<f32> {
     let p = clamp(progress, 0.0, 1.0);
-    let kind = i32(round(clamp(params.shape, 0.0, 2.0)));
+    let kind = i32(round(clamp(params.shape, 0.0, 4.0)));
     let corner = 0.5 * length(frame.size);
     let half = max(clamp(params.softness, 0.0, 100.0) / 100.0 * frame.size.y / 10.0, 0.75);
     // Grows slowly, then fast: the shape is seen whole before it fills.

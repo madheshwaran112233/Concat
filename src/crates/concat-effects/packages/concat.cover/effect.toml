@@ -1,0 +1,24 @@
+format = 2
+
+[effect]
+id = "concat.cover"
+name = "Cover"
+kind = "transition"
+category = "Slide"
+order = 20
+description = "The next shot slides in over the last and covers it whole."
+
+[[param]]
+key = "direction"
+label = "Direction"
+type = "enum"
+values = [0, 1, 2, 3]
+labels = ["Left", "Right", "Up", "Down"]
+min = 0
+max = 3
+step = 1
+default = 0
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

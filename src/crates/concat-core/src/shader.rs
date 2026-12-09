@@ -120,6 +120,10 @@ pub struct TransitionPass {
     /// How far through the cut this frame is, `0..=1`: 0 is all the outgoing
     /// picture, 1 all the incoming one.
     pub progress: f32,
+    /// Generic direction turn applied by the host around the package's
+    /// own logic: 0 normal, 1 flip horizontal, 2 flip vertical,
+    /// 3 rotate 180, 4 transpose, 5 anti-transpose.
+    pub turn: f32,
     /// The package's look-up table, bound like a pass's so the shared
     /// grading helpers work; None binds the identity.
     pub lut: Option<Arc<Lut>>,

@@ -1,0 +1,13 @@
+format = 2
+
+[effect]
+id = "concat.film-strip"
+name = "Film Strip"
+kind = "transition"
+category = "Cinematic"
+order = 40
+description = "The shot rolls on like a strip of film, sprocket holes and all."
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

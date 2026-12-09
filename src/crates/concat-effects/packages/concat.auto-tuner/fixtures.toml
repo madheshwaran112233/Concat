@@ -1,0 +1,13 @@
+[[case]]
+name = "default"
+chain = "aphaser=type=t:speed=1.51:decay=0.55,flanger=delay=1:depth=3:speed=0.92,vibrato=f=6:d=0.128,equalizer=f=1100:t=q:w=2.0:g=3,equalizer=f=2400:t=q:w=2.0:g=2.5,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "minimum"
+at = "min"
+chain = "aphaser=type=t:speed=0.60:decay=0.55,flanger=delay=1:depth=3:speed=0.40,vibrato=f=6:d=0.050,equalizer=f=1100:t=q:w=2.0:g=3,equalizer=f=2400:t=q:w=2.0:g=2.5,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "maximum"
+at = "max"
+chain = "aphaser=type=t:speed=2.00:decay=0.55,flanger=delay=1:depth=3:speed=1.20,vibrato=f=6:d=0.170,equalizer=f=1100:t=q:w=2.0:g=3,equalizer=f=2400:t=q:w=2.0:g=2.5,alimiter=limit=0.94:attack=5:release=60"

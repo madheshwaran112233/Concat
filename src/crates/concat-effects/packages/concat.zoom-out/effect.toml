@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.zoom-out"
+name = "Zoom Out"
+kind = "transition"
+category = "Zoom"
+order = 21
+intensity = "amount"
+description = "The camera pulls back out of the shot into the next."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

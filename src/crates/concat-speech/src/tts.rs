@@ -350,8 +350,37 @@ pub struct SpeakRequest {
     /// Speaking rate; 1.0 is the voice's natural pace. The phone's voice
     /// honours it; Chatterbox reads at its own.
     pub speed: f32,
+    /// How strongly emotion tags colour a Chatterbox read: 0 as read,
+    /// 1 the tag in full.
+    #[serde(default = "default_emotion_strength")]
+    pub emotion_strength: f32,
+    /// Whole-generation emotion by name (see
+    /// `crate::emotion::GLOBAL_EMOTIONS`); empty is Neutral. Inline
+    /// tags in the text override it from where they appear.
+    #[serde(default)]
+    pub emotion: String,
+    /// Sampling stability for the studio voice, 0..1: higher is steadier
+    /// and less varied between takes.
+    #[serde(default = "default_half")]
+    pub stability: f32,
+    /// How much reference audio the clone listens to, 0..1: higher uses
+    /// a longer clean window and usually sounds closer to the sample.
+    #[serde(default = "default_similarity")]
+    pub similarity: f32,
     /// The project folder the WAV should land in.
     pub project: String,
+}
+
+fn default_emotion_strength() -> f32 {
+    1.0
+}
+
+fn default_half() -> f32 {
+    0.5
+}
+
+fn default_similarity() -> f32 {
+    0.7
 }
 
 /// What synthesis produced.
@@ -670,6 +699,14 @@ impl Speech {
         let voice_name = voice_name(request.voice).unwrap_or("voice");
         let file = out_dir.join(format!("speech-{voice_name}-{stamp}.wav"));
 
+        // Engines without emotion tags must never read them aloud.
+        let plain;
+        let text = if family == Family::Chatterbox {
+            text
+        } else {
+            plain = crate::emotion::strip_emotion_tags(text, false);
+            plain.as_str()
+        };
         if family == Family::Kokoro {
             #[cfg(feature = "kokoro")]
             {
@@ -682,6 +719,8 @@ impl Speech {
                     &cancel,
                     &mut progress,
                 )?;
+                let duration = shape_wav(&file, &request.emotion, request.emotion_strength)
+                    .unwrap_or(duration);
                 log::info!(
                     "tts: wrote {} ({duration:.2}s) in {:.1}s",
                     file.display(),
@@ -698,6 +737,8 @@ impl Speech {
         if family == Family::System {
             let voice = system_voice().ok_or("this device has no voice of its own")?;
             let duration = speak_on_the_phone(voice, text, speed, &file, &cancel, &mut progress)?;
+            let duration =
+                shape_wav(&file, &request.emotion, request.emotion_strength).unwrap_or(duration);
             log::info!(
                 "tts: wrote {} ({duration:.2}s) in {:.1}s",
                 file.display(),
@@ -716,7 +757,6 @@ impl Speech {
         }
         #[cfg(feature = "chatterbox")]
         {
-            let _ = speed;
             let mut engine = self
                 .engine
                 .lock()
@@ -756,12 +796,21 @@ impl Speech {
                 next: CHATTERBOX_STEP,
             });
             let spoken = chatterbox
-                .speak(text, &samples, &cancel, &mut |done| {
-                    progress(JobStage::Working {
-                        done,
-                        next: (done + CHATTERBOX_STEP).min(1.0),
-                    });
-                })
+                .speak(
+                    text,
+                    &samples,
+                    request.emotion_strength,
+                    &request.emotion,
+                    speed,
+                    request.stability,
+                    &cancel,
+                    &mut |done| {
+                        progress(JobStage::Working {
+                            done,
+                            next: (done + CHATTERBOX_STEP).min(1.0),
+                        });
+                    },
+                )
                 .map_err(Halt::from);
             let spoken = spoken?;
             if spoken.is_empty() {
@@ -992,6 +1041,56 @@ fn speak_on_the_phone(
     Ok(samples.len() as f64 / f64::from(rate))
 }
 
+/// Whole-generation emotion for engines without emotion support of
+/// their own: the written 16-bit mono WAV is read back, shaped
+/// (pitch/tempo/gain/breath) and rewritten. None when no emotion is
+/// chosen or the file is not the WAV shape we write.
+fn shape_wav(file: &Path, emotion: &str, strength: f32) -> Option<f64> {
+    let emotion = crate::emotion::emotion_named(emotion)?;
+    if strength <= 0.0 {
+        return None;
+    }
+    let bytes = std::fs::read(file).ok()?;
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut rate = 0u32;
+    let mut channels = 1usize;
+    let mut bits = 16u16;
+    let mut data: Option<&[u8]> = None;
+    let mut at = 12usize;
+    while at + 8 <= bytes.len() {
+        let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().ok()?) as usize;
+        let body = bytes.get(at + 8..at + 8 + size)?;
+        match &bytes[at..at + 4] {
+            b"fmt " if body.len() >= 16 => {
+                channels = u16::from_le_bytes(body[2..4].try_into().ok()?) as usize;
+                rate = u32::from_le_bytes(body[4..8].try_into().ok()?);
+                bits = u16::from_le_bytes(body[14..16].try_into().ok()?);
+            }
+            b"data" => data = Some(body),
+            _ => {}
+        }
+        at += 8 + size + (size % 2);
+    }
+    if rate == 0 || bits != 16 || channels == 0 {
+        return None;
+    }
+    let samples: Vec<f32> = data?
+        .chunks_exact(2 * channels)
+        .map(|frame| {
+            frame
+                .chunks_exact(2)
+                .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / f32::from(i16::MAX))
+                .sum::<f32>()
+                / channels as f32
+        })
+        .collect();
+    let shaped = crate::emotion::shape(&samples, emotion, strength, 1.0);
+    std::fs::write(file, wav_bytes(&shaped, rate)).ok()?;
+    Some(shaped.len() as f64 / f64::from(rate))
+}
+
 /// Mono samples as a 16-bit PCM WAV.
 pub(crate) fn wav_bytes(samples: &[f32], rate: u32) -> Vec<u8> {
     let data = (samples.len() * 2) as u32;
@@ -1015,9 +1114,102 @@ pub(crate) fn wav_bytes(samples: &[f32], rate: u32) -> Vec<u8> {
     out
 }
 
-/// The recording a request reads the voice from, as mono samples at
-/// [`REFERENCE_RATE`]: one of the stock recordings in `dir` for a named
-/// voice, or the request's reference for a chosen one, cut to
+/// Prepares a voice reference: trims leading/trailing silence, picks the
+/// cleanest `want`-second window (most voiced, least clipped, best
+/// signal-to-noise), and for a user's own sample refuses recordings that
+/// cannot clone well, with guidance. Loudness normalisation itself is
+/// the engine's (`norm_loudness` to TARGET_LUFS in chatterbox.rs).
+fn prepare_reference(
+    samples: Vec<f32>,
+    want: f64,
+    strict: bool,
+    path: &Path,
+) -> Result<Vec<f32>, String> {
+    let rate = REFERENCE_RATE as usize;
+    let frame = rate / 50; // 20ms
+    if samples.len() < frame {
+        return Ok(samples);
+    }
+    let rms: Vec<f32> = samples
+        .chunks(frame)
+        .map(|chunk| (chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32).sqrt())
+        .collect();
+    let mut sorted = rms.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let noise = sorted[sorted.len() / 10].max(1e-6);
+    let voiced_level = sorted[sorted.len() * 3 / 4].max(noise * 2.0);
+    let threshold = (noise * 3.0).min(voiced_level * 0.5);
+    let first = rms.iter().position(|level| *level > threshold).unwrap_or(0);
+    let last = rms
+        .iter()
+        .rposition(|level| *level > threshold)
+        .unwrap_or(rms.len() - 1);
+    let voiced_seconds = rms[first..=last]
+        .iter()
+        .filter(|level| **level > threshold)
+        .count() as f64
+        * 0.02;
+    let clipped = samples.iter().filter(|s| s.abs() >= 0.999).count() as f64 / samples.len() as f64;
+    let snr_db = 20.0 * (voiced_level / noise).log10();
+    if strict {
+        if voiced_seconds < 5.0 {
+            return Err(format!(
+                "only {voiced_seconds:.1}s of clear speech in {} - a clone needs at least 5s, ideally 10s of one person talking",
+                path.display()
+            ));
+        }
+        if clipped > 0.02 {
+            return Err(format!(
+                "the sample in {} is clipped ({:.0}% of it at full level) - record again a little quieter, away from the microphone",
+                path.display(),
+                clipped * 100.0
+            ));
+        }
+        if voiced_level < 0.02 {
+            return Err(format!(
+                "the sample in {} is too quiet - record closer to the microphone or raise the input level",
+                path.display()
+            ));
+        }
+        if snr_db < 8.0 {
+            return Err(format!(
+                "the sample in {} is too noisy (about {snr_db:.0} dB above the room) - record somewhere quieter, with no music or other voices",
+                path.display()
+            ));
+        }
+    }
+    let start = first * frame;
+    let end = ((last + 1) * frame).min(samples.len());
+    let trimmed = &samples[start..end];
+    let want_len = ((want * rate as f64) as usize).min(trimmed.len());
+    if trimmed.len() <= want_len {
+        // Stock voices keep their exact length; a clone keeps its trim.
+        return Ok(if strict { trimmed.to_vec() } else { samples });
+    }
+    // Cleanest window: voiced share and level, minus clipping.
+    let step = rate / 2;
+    let mut best = (0usize, f32::NEG_INFINITY);
+    let mut at = 0usize;
+    while at + want_len <= trimmed.len() {
+        let window = &trimmed[at..at + want_len];
+        let frames = window.len() / frame;
+        let voiced = (0..frames)
+            .filter(|i| {
+                let chunk = &window[i * frame..(i + 1) * frame];
+                (chunk.iter().map(|s| s * s).sum::<f32>() / frame as f32).sqrt() > threshold
+            })
+            .count() as f32
+            / frames.max(1) as f32;
+        let clip = window.iter().filter(|s| s.abs() >= 0.999).count() as f32 / window.len() as f32;
+        let score = voiced - clip * 4.0;
+        if score > best.1 {
+            best = (at, score);
+        }
+        at += step;
+    }
+    Ok(trimmed[best.0..best.0 + want_len].to_vec())
+}
+
 /// [`REFERENCE_SECONDS`] from where the voice is heard.
 #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
 fn reference_samples(dir: &Path, request: &SpeakRequest) -> Result<Vec<f32>, String> {
@@ -1041,9 +1233,12 @@ fn reference_samples(dir: &Path, request: &SpeakRequest) -> Result<Vec<f32>, Str
             .ok_or_else(|| format!("voice {} has no recording", request.voice))?;
         (dir.join(file), 0.0)
     };
+    let clone = is_clone(request.voice);
     let options = concat_media::AudioOptions {
         start: (start > 0.0).then_some(start),
-        duration: Some(REFERENCE_SECONDS),
+        // A clone is prepared from up to a minute so the cleanest window
+        // can be chosen; stock voices are already the right length.
+        duration: Some(if clone { 60.0 } else { REFERENCE_SECONDS }),
         rate: REFERENCE_RATE,
         channels: 1,
         format: concat_media::SampleFormat::F32,
@@ -1073,7 +1268,12 @@ fn reference_samples(dir: &Path, request: &SpeakRequest) -> Result<Vec<f32>, Str
     if peak < 0.01 {
         log::warn!("tts: the voice recording is near silent - the read will be in nobody's voice");
     }
-    Ok(samples)
+    let want = if clone {
+        6.0 + 4.0 * request.similarity.clamp(0.0, 1.0) as f64
+    } else {
+        REFERENCE_SECONDS
+    };
+    prepare_reference(samples, want, clone, &path)
 }
 
 #[cfg(test)]
@@ -1195,6 +1395,10 @@ mod tests {
             reference,
             text: "hello".to_owned(),
             speed: 1.0,
+            emotion_strength: 1.0,
+            emotion: String::new(),
+            stability: 0.5,
+            similarity: 0.7,
             project: String::new(),
         };
         let error = reference_samples(&dir, &request(CHATTERBOX_CLONE, None)).expect_err("no clip");
@@ -1246,6 +1450,10 @@ mod tests {
                 reference: None,
                 text: "hello".to_owned(),
                 speed: 1.0,
+                emotion_strength: 1.0,
+                emotion: String::new(),
+                stability: 0.5,
+                similarity: 0.7,
                 project: String::new(),
             };
             let samples = reference_samples(&dir, &request).expect("reads");

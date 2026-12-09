@@ -49,6 +49,7 @@ mod platform;
 /// frame, or the person used it. On a desktop `DropHandler` says it. See
 /// `start_watch`.
 pub use start_watch::{window_drew, window_touched};
+mod clip_presets;
 #[cfg(test)]
 mod close_gate_tests;
 mod panes;
@@ -604,6 +605,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         editor.set_catalogue_audio(ModelRc::from(models.catalogue_audio.clone()));
         editor.set_catalogue_audio_library(ModelRc::from(models.catalogue_audio_library.clone()));
         editor.set_catalogue_transitions(ModelRc::from(models.catalogue_transitions.clone()));
+        editor.set_user_media(ModelRc::from(models.user_media.clone()));
+        editor.set_user_media_counts(ModelRc::from(models.user_media_counts.clone()));
         editor.set_effect_groups(ModelRc::from(models.effect_groups.clone()));
         editor.set_filter_groups(ModelRc::from(models.filter_groups.clone()));
         editor.set_audio_groups(ModelRc::from(models.audio_groups.clone()));
@@ -1215,6 +1218,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_library_reload_packages(on_window!(|state| {
         state.reload_packages(true);
     }));
+    editor.on_library_user_category_changed(on_window!(|state, index: i32| {
+        state.user_media_category = index;
+    }));
+    editor.on_library_apply_user_media(on_window!(
+        |state, kind: SharedString, id: SharedString, label: SharedString| {
+            state.apply_user_media(kind.as_str(), id.as_str(), label.as_str());
+        }
+    ));
 
     // ── the inspector's effect stacks ──
     editor.on_add_effect(on_window!(|state, _audio: bool| {
@@ -1965,6 +1976,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_transition_remove(on_window!(|state| {
         state.remove_transition();
     }));
+    editor.on_transition_reset(on_window!(|state| {
+        state.reset_transition();
+    }));
     editor.on_transition_duration_set(on_window!(|state, seconds: f32| {
         state.set_transition_duration(seconds as f64);
     }));
@@ -2684,6 +2698,22 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Speech>()
         .on_speed_changed(on_window!(|state, value: f32| {
             state.handle(Msg::Speech(SpeechMsg::SpeedChanged(value)));
+        }));
+    app.global::<Speech>()
+        .on_emotion_strength_changed(on_window!(|state, value: f32| {
+            state.handle(Msg::Speech(SpeechMsg::EmotionStrengthChanged(value)));
+        }));
+    app.global::<Speech>()
+        .on_emotion_changed(on_window!(|state, index: i32| {
+            state.handle(Msg::Speech(SpeechMsg::EmotionChanged(index)));
+        }));
+    app.global::<Speech>()
+        .on_stability_changed(on_window!(|state, value: f32| {
+            state.handle(Msg::Speech(SpeechMsg::StabilityChanged(value)));
+        }));
+    app.global::<Speech>()
+        .on_similarity_changed(on_window!(|state, value: f32| {
+            state.handle(Msg::Speech(SpeechMsg::SimilarityChanged(value)));
         }));
     app.global::<Speech>()
         .on_reference_start_changed(on_window!(|state, seconds: f32| {

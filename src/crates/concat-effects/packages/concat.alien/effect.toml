@@ -1,0 +1,26 @@
+[effect]
+id = "concat.alien"
+name = "Alien"
+kind = "audio"
+category = "Voice"
+order = 24
+intensity = "amount"
+aliases = ["alien", "ufo"]
+description = "Strange and otherworldly, warbling from far away."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+  "shift = 2 + 3 * strength",
+  "ratio = pow(2, shift / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},vibrato=f={fixed(7 + 6 * strength, 2)}:d={fixed(0.25 + 0.45 * strength, 3)},aphaser=type=t:speed=1.4:decay=0.6,equalizer=f=2600:t=q:w=1.2:g=3,aecho=0.8:0.85:160:{fixed(0.06 + 0.16 * strength, 3)},alimiter=limit=0.94:attack=5:release=60"

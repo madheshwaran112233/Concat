@@ -147,6 +147,13 @@ export global Editor {
     /// a package written or dropped in while the app runs shows up without
     /// a restart, and one that will not load says why.
     callback library-reload-packages();
+    /// The User Media page: its cards and category counts, the
+    /// category picked, and a card used.
+    in-out property <[CatalogueEntryData]> user-media;
+    in-out property <[int]> user-media-counts;
+    in-out property <int> user-category;
+    callback library-user-category-changed(index: int);
+    callback library-apply-user-media(kind: string, id: string, label: string);
 
     // ── the inspector ──
     in-out property <SelectedClipData> selected-clip;
@@ -352,6 +359,7 @@ export global Editor {
     callback clip-enhance-run();
     /// The transition riding into the selected clip; see VideoPanel.
     callback transition-remove();
+    callback transition-reset();
     callback transition-duration-set(seconds: float);
     callback transition-param-set(key: string, value: float);
 

@@ -1,0 +1,24 @@
+[effect]
+id = "concat.kid"
+name = "Kid"
+kind = "audio"
+category = "Voice"
+order = 25
+intensity = "pitch"
+aliases = ["kid", "child"]
+description = "Small, bright and playful, like a young kid."
+
+[[param]]
+key = "pitch"
+label = "Pitch"
+min = 2
+max = 8
+default = 4.5
+step = 0.5
+unit = "st"
+
+[ffmpeg]
+let = [
+  "ratio = pow(2, pitch / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=140,equalizer=f=4200:t=q:w=0.8:g=3.5,equalizer=f=10000:t=q:w=0.7:g=2.5,alimiter=limit=0.94:attack=5:release=60"

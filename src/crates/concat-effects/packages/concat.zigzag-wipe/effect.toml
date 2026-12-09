@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.zigzag-wipe"
+name = "Zigzag Wipe"
+kind = "transition"
+category = "Wipe"
+order = 24
+intensity = "amount"
+description = "A zigzag edge crosses the frame, the next shot behind its teeth."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

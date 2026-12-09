@@ -6,17 +6,17 @@ name = "Shape Wipe"
 kind = "transition"
 category = "Wipe"
 order = 12
-description = "The next shot shows through a circle, heart or star that grows from the centre until it covers the frame."
+description = "The next shot shows through a circle, heart, star, diamond or triangle that grows from the centre until it covers the frame."
 
 [[param]]
 key = "shape"
 label = "Shape"
 type = "enum"
-values = [0, 1, 2]
-labels = ["Circle", "Heart", "Star"]
+values = [0, 1, 2, 3, 4]
+labels = ["Circle", "Heart", "Star", "Diamond", "Triangle"]
 default = 0
 min = 0
-max = 2
+max = 4
 
 [[param]]
 key = "softness"

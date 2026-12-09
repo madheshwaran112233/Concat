@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.spin-blur"
+name = "Spin Blur"
+kind = "transition"
+category = "Blur"
+order = 20
+intensity = "amount"
+description = "The frame spins into a blur and settles on the next shot."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

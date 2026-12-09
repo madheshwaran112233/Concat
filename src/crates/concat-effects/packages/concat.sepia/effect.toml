@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.sepia"
+name = "Sepia"
+kind = "effect"
+category = "Retro"
+order = 31
+intensity = "amount"
+description = "Warm brown tones of an old photograph."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.diamond-transition"
+name = "Diamond"
+kind = "transition"
+category = "Shapes"
+order = 30
+description = "The next shot opens through a growing diamond."
+
+[[param]]
+key = "softness"
+label = "Softness"
+min = 0
+max = 100
+step = 1
+default = 20
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

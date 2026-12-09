@@ -2148,6 +2148,12 @@ pub enum Command {
     ReattachAudio {
         clip_id: String,
     },
+    MakeCompoundClip {
+        clip_ids: Vec<String>,
+    },
+    BreakCompoundClip {
+        clip_id: String,
+    },
     AddTrack {
         #[serde(default)]
         bottom: bool,
@@ -3098,6 +3104,10 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
         }
         W::DetachAudio { clip_id } => D::DetachAudio { item: id(clip_id)? },
         W::ReattachAudio { clip_id } => D::ReattachAudio { item: id(clip_id)? },
+        W::MakeCompoundClip { clip_ids } => D::MakeCompoundClip {
+            items: ids(clip_ids)?,
+        },
+        W::BreakCompoundClip { clip_id } => D::BreakCompoundClip { item: id(clip_id)? },
         W::AddTrack { bottom } => D::AddTrack { bottom: *bottom },
         W::RemoveTrack { track_id } => D::RemoveTrack {
             lane: id(track_id)?,

@@ -216,6 +216,8 @@ pub(crate) struct Treatment {
     /// keyed knob rides.
     pub(crate) effects: Vec<AppliedFilter>,
     pub(crate) strength: f32,
+    /// The layer's masks, keyed numbers riding as a clip's do.
+    pub(crate) masks: Vec<concat_core::animate::RidingMask>,
     pub(crate) ramp_in: f64,
     pub(crate) ramp_out: f64,
 }
@@ -235,6 +237,19 @@ impl Treatment {
             0.0
         };
         Catalogue::builtin().shader_passes_at(&self.effects, at, None)
+    }
+
+    /// The layer's masks at `time`, top first.
+    pub(crate) fn masks_at(&self, time: Rational) -> concat_core::mask::MaskStack {
+        let span = (self.end - self.start).as_f64();
+        let at = if span > 0.0 {
+            ((time - self.start).as_f64() / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        concat_core::mask::MaskStack {
+            masks: self.masks.iter().map(|mask| mask.at(at)).collect(),
+        }
     }
 
     /// How hard the treatment is applied at `time`: the strength, eased in
@@ -305,6 +320,7 @@ pub(crate) fn build_timeline(
                     track: clip.track,
                     effects,
                     strength: clip.opacity.clamp(0.0, 1.0) as f32,
+                    masks: clip.masks.clone(),
                     ramp_in: clip.fade_in.max(0.0),
                     ramp_out: clip.fade_out.max(0.0),
                 });

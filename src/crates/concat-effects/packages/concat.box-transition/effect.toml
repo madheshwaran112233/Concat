@@ -1,0 +1,13 @@
+format = 2
+
+[effect]
+id = "concat.box-transition"
+name = "Box"
+kind = "transition"
+category = "3D"
+order = 25
+description = "The shot shrinks into a box at the centre as the next grows around it."
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

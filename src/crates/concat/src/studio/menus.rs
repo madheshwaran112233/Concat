@@ -936,7 +936,7 @@ impl Studio {
     /// to the bin when this project has not got it. What it names that the
     /// project has not got - an enhanced copy, a background still - is let
     /// go.
-    fn held_here(&mut self, held: &Held) -> Option<Item> {
+    pub(super) fn held_here(&mut self, held: &Held) -> Option<Item> {
         let mut clip = held.clip.clone();
         if let Some(file) = &held.media {
             let here = match self.media_at_path(&file.path) {
@@ -987,7 +987,7 @@ impl Studio {
     /// `gesture` folds the edits into one undo step with whatever else
     /// names it; `None` leaves them steps of their own. A refused edit
     /// shows the reason, leaves no clip behind and says `None`.
-    fn place_copy(
+    pub(super) fn place_copy(
         &mut self,
         source: &Item,
         lane: LaneId,

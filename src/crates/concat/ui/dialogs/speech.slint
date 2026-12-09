@@ -53,6 +53,12 @@ export struct SpeechSheetData {
     family: int,
     /// The rate, 0.5..2; 1 is the voice's own. The phone's voice.
     speed: float,
+    /// Emotion tag strength for Chatterbox: 0 as read, 1 in full.
+    emotion-strength: float,
+    /// Whole-generation emotion row; 0 is Neutral.
+    emotion: int,
+    stability: float,
+    similarity: float,
     /// The model reads in a recording, so a sample voice can be offered:
     /// Chatterbox.
     samples-offered: bool,
@@ -263,6 +269,10 @@ export global Speech {
     callback model-changed(index: int);
     callback language-changed(index: int);
     callback speed-changed(value: float);
+    callback emotion-strength-changed(value: float);
+    callback emotion-changed(index: int);
+    callback stability-changed(value: float);
+    callback similarity-changed(value: float);
     callback reference-start-changed(seconds: float);
     callback use-sample-changed(on: bool);
     callback sample-changed(index: int);
@@ -310,17 +320,26 @@ export component SpeechForm inherits VerticalLayout {
     // from the data whenever it changes - and Rust echoes every change
     // back, so the reseed is the value the slider just set.
     property <float> speed-v;
+    property <float> emotion-v;
+    property <float> stability-v;
+    property <float> similarity-v;
     property <float> reference-start-v;
     changed data => {
         if (!root.typing) {
             root.draft = root.data.text;
         }
         root.speed-v = root.data.speed;
+        root.emotion-v = root.data.emotion-strength;
+        root.stability-v = root.data.stability;
+        root.similarity-v = root.data.similarity;
         root.reference-start-v = root.data.reference-start;
     }
     init => {
         root.draft = root.data.text;
         root.speed-v = root.data.speed;
+        root.emotion-v = root.data.emotion-strength;
+        root.stability-v = root.data.stability;
+        root.similarity-v = root.data.similarity;
         root.reference-start-v = root.data.reference-start;
     }
     /// A sample is wanted and the bin has one to give; a read without one
@@ -386,33 +405,137 @@ export component SpeechForm inherits VerticalLayout {
             }
         }
 
-        // Chatterbox alone reads these as what they say, so the row is
-        // its alone. Each lands at the caret as a word of its own, and
-        // the caret moves past it, so a laugh can be dropped mid-line
-        // without leaving the keyboard for long.
-        if root.data.family == 2: HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
-
-            Text {
-                text: I18n.t("speech.expression");
-                color: Theme.fg-muted;
-                font-size: Theme.fs;
-                vertical-alignment: center;
+        // Whole-generation emotion: colours the entire read; inline
+        // tags in the script override it from where they appear.
+        // Curated options, in GLOBAL_EMOTIONS order (emotion.rs).
+        DialogRow {
+            label: I18n.t("speech.emotion");
+            Select {
+                options: ["Neutral", "Excitement", "Happy", "Joy", "Playful",
+                    "Amazed", "Lovely", "Pride", "Confident", "Anger", "Louder",
+                    "Questioning", "Telling", "Disgust", "Scared", "Calm",
+                    "Sad", "Tired", "Whisper", "Urgent"];
+                current: root.data.emotion;
+                changed(index) => { Speech.emotion-changed(index); }
             }
+        }
+        Text {
+            text: I18n.t("speech.emotionHint");
+            color: Theme.fg-dim;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
 
-            for tag in ["[laugh]", "[chuckle]", "[sigh]"]: Button {
-                label: tag;
-                ghost: true;
-                clicked => {
-                    let at = script.cursor-position-byte-offset;
-                    root.draft = Speech.insert-tag(root.draft, tag, at);
-                    Speech.text-edited(root.draft);
-                    script.focus();
-                    script.set-selection-offsets(at + tag.character-count + 1,
-                        at + tag.character-count + 1);
+        // Emotion tags: native ones the model reads, the rest mapped to
+        // delivery (temperature, pitch, tempo, gain) per segment.
+        if root.data.family == 2: VerticalLayout {
+            spacing: 4px;
+            Text { text: I18n.t("speech.expression"); color: Theme.fg-muted; font-size: Theme.fs; }
+            Text { text: I18n.t("speech.emotionHighEnergy"); color: Theme.fg-dim; font-size: Theme.fs-sm; }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[laugh]","[chuckle]","[sigh]","[excited]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[playful]","[amazed]","[powerful]","[proud]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[optimistic]","[startled]","[cheerful]","[confident]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[enthusiastic]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            Text { text: I18n.t("speech.emotionHeated"); color: Theme.fg-dim; font-size: Theme.fs-sm; }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[mad]","[angry]","[aggressive]","[bitter]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[critical]","[repelled]","[frustrated]","[terrified]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[screaming]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            Text { text: I18n.t("speech.emotionTense"); color: Theme.fg-dim; font-size: Theme.fs-sm; }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[anxious]","[stressed]","[scared]","[threatened]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[vulnerable]","[confused]","[busy]","[nervous]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[sobbing]","[disgusted]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            Text { text: I18n.t("speech.emotionLowEnergy"); color: Theme.fg-dim; font-size: Theme.fs-sm; }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[tired]","[bored]","[distant]","[despair]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[let down]","[sad]","[exhausted]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            Text { text: I18n.t("speech.emotionCalm"); color: Theme.fg-dim; font-size: Theme.fs-sm; }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[peaceful]","[content]","[curious]","[thoughtful]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[trusting]","[friendly]","[reassuring]","[relieved]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            Text { text: I18n.t("speech.emotionDelivery"); color: Theme.fg-dim; font-size: Theme.fs-sm; }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[whispers]","[sarcastic]","[mischievously]","[dramatic pause]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[clears throat]","[urgent]","[excitement]","[happy]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[joy]","[lovely]","[pride]","[anger]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            HorizontalLayout { spacing: 6px; alignment: start;
+                for tag in ["[louder]","[questioning]","[telling]","[disgust]"]: Button { label: tag; ghost: true; clicked => { let at = script.cursor-position-byte-offset; root.draft = Speech.insert-tag(root.draft, tag, at); Speech.text-edited(root.draft); script.focus(); script.set-selection-offsets(at + tag.character-count + 1, at + tag.character-count + 1); } }
+            }
+            DialogRow {
+                label: I18n.t("speech.emotionStrength");
+                Rail {
+                    value <=> root.emotion-v;
+                    minimum: 0;
+                    maximum: 1.5;
+                    step: 0.05;
+                    default-value: 1;
+                    changed(v) => { Speech.emotion-strength-changed(v); }
+                }
+                Text {
+                    width: 52px;
+                    text: "\{Math.round(root.emotion-v * 100)}%";
+                    color: Theme.fg-muted;
+                    font-family: Theme.font-technical;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
                 }
             }
+            DialogRow {
+                label: I18n.t("speech.stability");
+                Rail { value <=> root.stability-v; minimum: 0; maximum: 1; step: 0.05; default-value: 0.5;
+                    changed(v) => { Speech.stability-changed(v); } }
+                Text { width: 52px; text: "\{Math.round(root.stability-v * 100)}%"; color: Theme.fg-muted;
+                    font-family: Theme.font-technical; font-size: Theme.fs-sm;
+                    vertical-alignment: center; horizontal-alignment: right; }
+            }
+            DialogRow {
+                label: I18n.t("speech.similarity");
+                Rail { value <=> root.similarity-v; minimum: 0; maximum: 1; step: 0.05; default-value: 0.7;
+                    changed(v) => { Speech.similarity-changed(v); } }
+                Text { width: 52px; text: "\{Math.round(root.similarity-v * 100)}%"; color: Theme.fg-muted;
+                    font-family: Theme.font-technical; font-size: Theme.fs-sm;
+                    vertical-alignment: center; horizontal-alignment: right; }
+            }
+            DialogRow {
+                label: I18n.t("common.speed");
+                Rail { value <=> root.speed-v; minimum: 0.5; maximum: 2; step: 0.05; default-value: 1;
+                    changed(v) => { Speech.speed-changed(v); } }
+                Text { width: 52px; text: "\{Fmt.round-to(root.speed-v, 2)}×"; color: Theme.fg-muted;
+                    font-family: Theme.font-technical; font-size: Theme.fs-sm;
+                    vertical-alignment: center; horizontal-alignment: right; }
+            }
+            Text { text: I18n.t("speech.cloneTip"); color: Theme.fg-dim; font-size: Theme.fs-sm; wrap: word-wrap; }
         }
 
         Text {
@@ -716,14 +839,24 @@ export component SpeechForm inherits VerticalLayout {
             }
         }
 
-        if !root.running: Button {
-            block: true;
-            primary: true;
-            large: true;
-            glyph: Glyph.volume;
-            label: I18n.t("speech.generateSpeech");
-            enabled: root.data.ready && root.data.text != "" && root.has-reference && root.has-voice;
-            clicked => { Speech.begin(); }
+        if !root.running: HorizontalLayout {
+            spacing: 8px;
+            Button {
+                horizontal-stretch: 1;
+                primary: true;
+                large: true;
+                glyph: Glyph.volume;
+                label: I18n.t("speech.generateSpeech");
+                enabled: root.data.ready && root.data.text != "" && root.has-reference && root.has-voice;
+                clicked => { Speech.begin(); }
+            }
+            Button {
+                large: true;
+                ghost: true;
+                label: I18n.t("speech.regenerate");
+                enabled: root.data.ready && root.data.text != "" && root.has-reference && root.has-voice;
+                clicked => { Speech.begin(); }
+            }
         }
     }
 }

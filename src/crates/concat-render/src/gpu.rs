@@ -2347,13 +2347,24 @@ impl WgpuCompositor {
                 seconds,
                 treatment.start as f32,
             );
-            ground = Some(if strength >= 1.0 {
+            ground = Some(if strength >= 1.0 && !treatment.masks.cuts() {
                 treated
             } else {
+                // The treated stack over the untreated, by the strength
+                // and, where the layer is masked, only where its masks
+                // keep the frame.
                 let mut draws = Vec::new();
                 let mut vertices = Vec::new();
                 self.push_pooled(&mut draws, &mut vertices, width, height, below, 1.0);
-                self.push_pooled(&mut draws, &mut vertices, width, height, treated, strength);
+                self.push_treated(
+                    &mut draws,
+                    &mut vertices,
+                    width,
+                    height,
+                    treated,
+                    strength,
+                    treatment,
+                );
                 self.render_pooled(width, height, &draws, &vertices, clear_of(plan.canvas))
             });
         }
@@ -2632,6 +2643,63 @@ impl WgpuCompositor {
             shape_a: MaskUniform::NONE.a,
             shape_b: MaskUniform::NONE.b,
             shape_c: MaskUniform::NONE.c,
+        };
+        vertices.extend_from_slice(&[
+            corner(-1.0, 1.0, 0.0, 0.0),
+            corner(1.0, 1.0, 1.0, 0.0),
+            corner(-1.0, -1.0, 0.0, 1.0),
+            corner(1.0, 1.0, 1.0, 0.0),
+            corner(1.0, -1.0, 1.0, 1.0),
+            corner(-1.0, -1.0, 0.0, 1.0),
+        ]);
+    }
+
+    /// A draw of a treated stack over the whole frame, weighed by the
+    /// treatment's strength and its masks: one plain shape rides on the
+    /// quad, anything more is drawn into a matte first, as a layer's are.
+    #[allow(clippy::too_many_arguments)]
+    fn push_treated(
+        &mut self,
+        draws: &mut Vec<Draw>,
+        vertices: &mut Vec<Vertex>,
+        width: u32,
+        height: u32,
+        index: usize,
+        opacity: f32,
+        treatment: &PlannedTreatment,
+    ) {
+        let geometry = Geometry {
+            source_rect: [0.0, 0.0, width as f32, height as f32],
+            source_size: (width, height),
+            warp: crate::plan::Warp::NONE,
+            fitted: (width, height),
+            centre: (width as f32 / 2.0, height as f32 / 2.0),
+            scale: (1.0, 1.0),
+            rotation: 0.0,
+        };
+        let mask = match treatment.stack_uniform(width, height) {
+            Some(stack) => self.mask_pass(None, &stack, &geometry),
+            None => self.mask_of(None),
+        };
+        let shape = treatment.shape_uniform(width, height);
+        draws.push(Draw {
+            size: (width, height),
+            texture: index,
+            blend: Blend::Normal,
+            ground: None,
+            mask,
+        });
+        let corner = |x: f32, y: f32, u: f32, v: f32| Vertex {
+            position: [x, y],
+            uv: [u, v],
+            opacity: opacity.clamp(0.0, 1.0),
+            scale: 1.0,
+            offset: [0.0; 3],
+            edges: [2.0, -1.0],
+            pic: [u, v],
+            shape_a: shape.a,
+            shape_b: shape.b,
+            shape_c: shape.c,
         };
         vertices.extend_from_slice(&[
             corner(-1.0, 1.0, 0.0, 0.0),
@@ -3689,7 +3757,7 @@ impl WgpuCompositor {
         }
         let frame = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("concat transition frame"),
-            size: 16,
+            size: 32,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -3770,7 +3838,16 @@ impl WgpuCompositor {
         // The frame block carries progress where a pass carries intensity.
         {
             let shader = &self.transitions[&pass.key];
-            let frame_block: [f32; 4] = [width as f32, height as f32, time, pass.progress];
+            let frame_block: [f32; 8] = [
+                width as f32,
+                height as f32,
+                time,
+                pass.progress,
+                pass.turn,
+                0.0,
+                0.0,
+                0.0,
+            ];
             let frame_bytes: Vec<u8> = frame_block.iter().flat_map(|v| v.to_le_bytes()).collect();
             self.queue.write_buffer(&shader.frame, 0, &frame_bytes);
             let mut params = pass.params.clone();

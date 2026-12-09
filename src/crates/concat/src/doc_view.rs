@@ -61,6 +61,14 @@ impl Kind {
         matches!(self, Kind::Video | Kind::Image | Kind::Text | Kind::Shape)
     }
 
+    /// Whether a mask can cut it: a picture of its own, or a treatment
+    /// of the picture beneath it, whose masks weigh where the treatment
+    /// lands. A compound clip can too, but it reads as `Other` here, so
+    /// the mask editor names it by its content.
+    pub fn can_mask(self) -> bool {
+        self.is_visual() || self == Kind::Layer
+    }
+
     /// Whether it plays sound of its own.
     pub fn is_audible(self) -> bool {
         matches!(self, Kind::Video | Kind::Audio)

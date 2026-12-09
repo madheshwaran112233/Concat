@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.datamosh"
+name = "Datamosh"
+kind = "effect"
+category = "Glitch"
+order = 32
+intensity = "amount"
+description = "Blocks smear and melt as if the codec lost the plot."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

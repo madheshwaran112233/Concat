@@ -251,7 +251,9 @@ impl Studio {
             let Some(clip) = self.clip(&id) else {
                 continue;
             };
-            if !self.kind(clip).is_visual() {
+            if !self.kind(clip).can_mask()
+                && !matches!(clip.content, concat_doc::model::Content::Nest(_))
+            {
                 continue;
             }
             let at = doc_view::content_at(clip, doc_view::tick(f64::from(self.playhead)));

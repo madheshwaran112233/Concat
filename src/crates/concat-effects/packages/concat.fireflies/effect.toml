@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.fireflies"
+name = "Fireflies"
+kind = "effect"
+category = "Particles"
+order = 40
+intensity = "amount"
+description = "Fireflies glowing and wandering in the dark."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

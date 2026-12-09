@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.liquid"
+name = "Liquid"
+kind = "transition"
+category = "Ripple"
+order = 22
+intensity = "amount"
+description = "The shot melts and flows into the next like liquid."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

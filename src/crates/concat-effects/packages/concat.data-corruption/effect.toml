@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.data-corruption"
+name = "Data Corruption"
+kind = "transition"
+category = "Glitch"
+order = 25
+intensity = "amount"
+description = "The picture corrupts into streaks and wrong colours, then recovers."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

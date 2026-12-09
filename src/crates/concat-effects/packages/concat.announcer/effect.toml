@@ -1,0 +1,24 @@
+[effect]
+id = "concat.announcer"
+name = "Announcer"
+kind = "audio"
+category = "Voice"
+order = 30
+intensity = "amount"
+aliases = ["announcer", "narrator"]
+description = "Big, clear and projected, like a stadium announcer."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+]
+chain = "highpass=f=75,equalizer=f=180:t=q:w=1.0:g={fixed(1 + 2.5 * strength, 2)},equalizer=f=3200:t=q:w=0.9:g={fixed(2 + 3 * strength, 2)},compand=attacks=0.008:decays=0.16:points=-80/-80|-30/-22|-16/-11|-6/-4|0/-1.5:soft-knee=5:gain=1,aecho=0.8:0.82:110:{fixed(0.03 + 0.07 * strength, 3)},alimiter=limit=0.94:attack=5:release=60"

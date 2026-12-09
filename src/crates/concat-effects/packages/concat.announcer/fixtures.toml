@@ -1,0 +1,13 @@
+[[case]]
+name = "default"
+chain = "highpass=f=75,equalizer=f=180:t=q:w=1.0:g=2.62,equalizer=f=3200:t=q:w=0.9:g=3.95,compand=attacks=0.008:decays=0.16:points=-80/-80|-30/-22|-16/-11|-6/-4|0/-1.5:soft-knee=5:gain=1,aecho=0.8:0.82:110:0.076,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "minimum"
+at = "min"
+chain = "highpass=f=75,equalizer=f=180:t=q:w=1.0:g=1.00,equalizer=f=3200:t=q:w=0.9:g=2.00,compand=attacks=0.008:decays=0.16:points=-80/-80|-30/-22|-16/-11|-6/-4|0/-1.5:soft-knee=5:gain=1,aecho=0.8:0.82:110:0.030,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "maximum"
+at = "max"
+chain = "highpass=f=75,equalizer=f=180:t=q:w=1.0:g=3.50,equalizer=f=3200:t=q:w=0.9:g=5.00,compand=attacks=0.008:decays=0.16:points=-80/-80|-30/-22|-16/-11|-6/-4|0/-1.5:soft-knee=5:gain=1,aecho=0.8:0.82:110:0.100,alimiter=limit=0.94:attack=5:release=60"

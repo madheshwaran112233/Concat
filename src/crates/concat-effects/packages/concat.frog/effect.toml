@@ -1,0 +1,26 @@
+[effect]
+id = "concat.frog"
+name = "Frog"
+kind = "audio"
+category = "Voice"
+order = 38
+intensity = "amount"
+aliases = ["frog", "croak"]
+description = "Low, croaky and ribbiting in the throat."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+  "shift = -3 - 3.5 * strength",
+  "ratio = pow(2, shift / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=70,tremolo=f={fixed(18 + 14 * strength, 1)}:d={fixed(0.35 + 0.4 * strength, 2)},equalizer=f=420:t=q:w=1.4:g=3.5,equalizer=f=3200:t=q:w=0.9:g=-2,alimiter=limit=0.94:attack=5:release=60"

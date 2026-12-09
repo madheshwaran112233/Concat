@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.lens-flare-transition"
+name = "Lens Flare"
+kind = "transition"
+category = "Light"
+order = 20
+intensity = "amount"
+description = "A flare sweeps across the frame and leaves the next shot behind it."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

@@ -757,10 +757,37 @@ pub struct PlannedTreatment {
     pub effects: Vec<ShaderPass>,
     /// How much of the treated stack to keep over the untreated, `0..=1`.
     pub strength: f32,
+    /// The layer's masks at this frame, top first: where they cut, the
+    /// treated stack gives way to the untreated one, so an effect can be
+    /// kept to part of the frame. Empty treats the whole frame.
+    pub masks: MaskStack,
     /// When the layer begins, in the timeline's seconds: its effects'
     /// `clip_time` counts from here, so a one-shot effect on a layer - a
     /// hit of shake on the beat it is dropped on - starts with the layer.
     pub start: f64,
+}
+
+impl PlannedTreatment {
+    /// The shape mask packed for the compositor, over the whole output
+    /// frame: a treatment has no picture of its own, so its masks are
+    /// placed on the frame itself.
+    pub fn shape_uniform(&self, width: u32, height: u32) -> MaskUniform {
+        let Some(shape) = self.masks.analytic() else {
+            return MaskUniform::NONE;
+        };
+        let pixel = 1.0 / (width.min(height).max(1) as f32);
+        shape.uniform(width as f32, height as f32, pixel)
+    }
+
+    /// The masks packed for a mask pass, when they need one; see
+    /// [`PlannedLayer::stack_uniform`].
+    pub fn stack_uniform(&self, width: u32, height: u32) -> Option<StackUniform> {
+        if !self.masks.cuts() || self.masks.analytic().is_some() {
+            return None;
+        }
+        let pixel = 1.0 / (width.min(height).max(1) as f32);
+        Some(self.masks.uniform(width as f32, height as f32, pixel))
+    }
 }
 
 /// Everything needed to draw one output frame.

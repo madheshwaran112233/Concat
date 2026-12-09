@@ -1,0 +1,13 @@
+format = 2
+
+[effect]
+id = "concat.travel-postcard"
+name = "Travel Postcard"
+kind = "transition"
+category = "Travel"
+order = 40
+description = "The shot turns over like a postcard from the trip."
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

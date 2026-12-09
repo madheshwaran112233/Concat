@@ -1,0 +1,26 @@
+[effect]
+id = "concat.old-man"
+name = "Old Man"
+kind = "audio"
+category = "Voice"
+order = 35
+intensity = "amount"
+aliases = ["old-man", "grandpa"]
+description = "Gruff, wobbly and weathered, with stories to tell."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+  "shift = -1.5 - 2 * strength",
+  "ratio = pow(2, shift / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=90,vibrato=f=4.6:d={fixed(0.12 + 0.26 * strength, 3)},equalizer=f=240:t=q:w=1.0:g=2,equalizer=f=7500:t=q:w=0.8:g=-2.5,alimiter=limit=0.94:attack=5:release=60"

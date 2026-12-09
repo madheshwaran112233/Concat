@@ -1,0 +1,48 @@
+[effect]
+id = "concat.voice-toner"
+name = "Voice Toner"
+kind = "audio"
+category = "Voice"
+order = 21
+intensity = "presence"
+aliases = ["toner", "tone", "eq"]
+description = "Shape a voice with tone sliders: warmth, presence, brightness and clarity."
+
+[[param]]
+key = "warmth"
+label = "Warmth"
+min = -6
+max = 6
+default = 1
+step = 0.5
+unit = "dB"
+
+[[param]]
+key = "presence"
+label = "Presence"
+min = -6
+max = 6
+default = 2
+step = 0.5
+unit = "dB"
+
+[[param]]
+key = "brightness"
+label = "Brightness"
+min = -6
+max = 6
+default = 2
+step = 0.5
+unit = "dB"
+
+[[param]]
+key = "clarity"
+label = "Clarity"
+min = -6
+max = 6
+default = 1
+step = 0.5
+unit = "dB"
+
+[ffmpeg]
+chain = "highpass=f=70,equalizer=f=160:t=q:w=1.0:g={fixed(warmth, 2)},equalizer=f=3000:t=q:w=0.9:g={fixed(presence, 2)},equalizer=f=8000:t=q:w=0.8:g={fixed(brightness, 2)},equalizer=f=5200:t=q:w=1.4:g={fixed(clarity, 2)},alimiter=limit=0.94:attack=5:release=60"

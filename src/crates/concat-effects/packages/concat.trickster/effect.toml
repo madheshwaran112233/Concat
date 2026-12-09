@@ -1,0 +1,26 @@
+[effect]
+id = "concat.trickster"
+name = "Trickster"
+kind = "audio"
+category = "Voice"
+order = 17
+intensity = "amount"
+aliases = ["trickster", "mischief"]
+description = "Mischievous and teasing: lifted pitch, a wobble and a hint of echo."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+  "shift = 0.8 + 2.6 * strength",
+  "ratio = pow(2, shift / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=90,vibrato=f={fixed(4.5 + 2.5 * strength, 2)}:d={fixed(0.12 + 0.3 * strength, 3)},equalizer=f=3200:t=q:w=0.9:g={fixed(1 + 2.5 * strength, 2)},aecho=0.8:0.85:85:{fixed(0.05 + 0.16 * strength, 3)},alimiter=limit=0.94:attack=5:release=60"

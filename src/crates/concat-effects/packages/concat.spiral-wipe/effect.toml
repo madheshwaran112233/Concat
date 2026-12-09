@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.spiral-wipe"
+name = "Spiral Wipe"
+kind = "transition"
+category = "Wipe"
+order = 25
+intensity = "amount"
+description = "The next shot winds in along a spiral from the centre."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

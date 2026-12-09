@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.glitch-blocks"
+name = "Glitch Blocks"
+kind = "transition"
+category = "Glitch"
+order = 20
+intensity = "amount"
+description = "Blocks of the frame tear sideways and snap to the next shot."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

@@ -1,0 +1,13 @@
+format = 2
+
+[effect]
+id = "concat.cross-dissolve"
+name = "Cross Dissolve"
+kind = "transition"
+category = "Dissolve"
+order = 20
+description = "One shot melts into the next on a smooth ease, holding its colour through the middle."
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

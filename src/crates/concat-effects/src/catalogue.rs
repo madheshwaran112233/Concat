@@ -38,6 +38,14 @@ struct Chain {
 /// look is applied, as a percent. Absent means all of it.
 pub const INTENSITY: &str = "intensity";
 
+/// Reserved keys every transition answers to without declaring them:
+/// speed curves progress within the cut's duration (1 is linear, above
+/// 1 runs ahead early, below 1 holds back), and turn is the generic
+/// direction control for packages with no direction of their own.
+pub const TRANSITION_SPEED: &str = "transition-speed";
+/// Reserved transition direction key; see [`TRANSITION_SPEED`].
+pub const TRANSITION_TURN: &str = "transition-turn";
+
 /// One effect, ready to use.
 #[derive(Clone, Debug)]
 pub struct Package {
@@ -494,7 +502,7 @@ impl Package {
         reveal_map: Option<Arc<RevealMap>>,
     ) -> Option<ShaderPass> {
         let shader = self.shader.as_ref()?;
-        let intensity = if self.kind() == Kind::Filter {
+        let intensity = if matches!(self.kind(), Kind::Filter | Kind::Effect | Kind::Generator) {
             (set.get(INTENSITY).copied().unwrap_or(100.0) / 100.0).clamp(0.0, 1.0) as f32
         } else {
             1.0
@@ -1239,12 +1247,26 @@ impl Catalogue {
         let package = self.get(id)?;
         let shader = package.transition()?;
         let values = package.resolve(params);
-        Some(shader.pass(
+        let speed = params
+            .get(TRANSITION_SPEED)
+            .copied()
+            .filter(|speed| speed.is_finite())
+            .unwrap_or(1.0)
+            .clamp(0.25, 3.0);
+        let curved = progress.clamp(0.0, 1.0).powf(1.0 / speed);
+        let mut pass = shader.pass(
             &values,
             &package.manifest.params,
-            progress.clamp(0.0, 1.0) as f32,
+            curved as f32,
             package.lut.clone(),
-        ))
+        );
+        pass.turn = params
+            .get(TRANSITION_TURN)
+            .copied()
+            .filter(|turn| turn.is_finite())
+            .unwrap_or(0.0)
+            .clamp(0.0, 5.0) as f32;
+        Some(pass)
     }
 
     fn passes_with(

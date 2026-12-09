@@ -9,6 +9,16 @@ order = 14
 description = "The camera whips sideways so fast the frame smears, and lands on the next shot."
 
 [[param]]
+key = "direction"
+label = "Direction"
+type = "enum"
+values = [0, 1, 2, 3]
+labels = ["Left", "Right", "Up", "Down"]
+default = 0
+min = 0
+max = 3
+
+[[param]]
 key = "speed"
 label = "Speed"
 unit = "%"

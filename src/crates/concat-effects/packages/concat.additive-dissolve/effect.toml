@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.additive-dissolve"
+name = "Additive Dissolve"
+kind = "transition"
+category = "Dissolve"
+order = 23
+intensity = "amount"
+description = "The two shots add their light together through the middle, flaring as they cross."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

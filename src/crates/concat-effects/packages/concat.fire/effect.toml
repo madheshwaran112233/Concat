@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.fire"
+name = "Fire"
+kind = "effect"
+category = "Particles"
+order = 40
+intensity = "amount"
+description = "Flames licking up from the bottom of the frame."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

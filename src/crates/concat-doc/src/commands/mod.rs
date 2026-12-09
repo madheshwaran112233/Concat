@@ -43,6 +43,7 @@
 
 mod captions;
 mod clips;
+mod compound;
 pub mod consolidation;
 mod heard;
 mod look;
@@ -843,6 +844,20 @@ pub enum Command {
         /// The video or its sound.
         item: ItemId,
     },
+    /// `makeCompoundClip`: clips gathered into a new sequence and
+    /// replaced on their timeline by one nest item spanning them.
+    /// Answers with the compound clip.
+    MakeCompoundClip {
+        /// The clips, on one timeline.
+        items: Vec<ItemId>,
+    },
+    /// `breakCompoundClip`: a compound clip taken apart, its clips back
+    /// on the timeline where it stood. Only one still showing the whole
+    /// of its inside at its own pace.
+    BreakCompoundClip {
+        /// The compound clip.
+        item: ItemId,
+    },
 
     // ----- Lanes -----
     /// `addTrack`: a lane on top of the sequence showing, or under every
@@ -1006,6 +1021,8 @@ impl Command {
             } => "Fill frame",
             Command::DetachAudio { .. } => "Detach audio",
             Command::ReattachAudio { .. } => "Reattach audio",
+            Command::MakeCompoundClip { .. } => "Make compound clip",
+            Command::BreakCompoundClip { .. } => "Break apart compound clip",
             Command::AddTrack { .. } => "Add lane",
             Command::RemoveTrack { .. } => "Delete lane",
             Command::SetTrackFlag {
@@ -1405,6 +1422,8 @@ impl Ed<'_> {
             C::FrameClip { item, framing, at } => self.frame_clip(*item, *framing, *at),
             C::DetachAudio { item } => self.detach(*item),
             C::ReattachAudio { item } => self.reattach(*item),
+            C::MakeCompoundClip { items } => self.make_compound(items),
+            C::BreakCompoundClip { item } => self.break_compound(*item),
             C::AddTrack { bottom } => {
                 let sequence = self.showing()?;
                 let at = if *bottom {

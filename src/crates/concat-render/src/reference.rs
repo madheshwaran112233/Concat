@@ -931,6 +931,7 @@ mod tests {
             track: 1,
             effects: vec![unknown],
             strength: 1.0,
+            masks: Default::default(),
             start: 0.0,
         }];
         let out = CpuCompositor.render(&frame_plan);
@@ -949,6 +950,7 @@ mod tests {
             source: Arc::from("not wgsl at all"),
             params: vec![0; 16],
             progress: 1.0,
+            turn: 0.0,
             lut: None,
             xfade: xfade.map(str::to_owned),
         };

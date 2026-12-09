@@ -73,6 +73,10 @@ export struct CatalogueEntryData {
     /// package's shader. Empty while that is still being drawn, and for a
     /// sound.
     art: image,
+    /// What the entry is, for a shelf that mixes kinds - the User Media
+    /// page: "effect", "filter", "audio", "generator", "transition", or
+    /// one of the preset kinds.
+    kind: string,
 }
 
 /// What one effect library is currently showing.
@@ -1458,8 +1462,338 @@ export component SpeedPanel inherits VerticalLayout {
     }
 }
 
-/// Video: how the picture sits in the frame, how solid it is, and whether
-/// its background is keyed out.
+/// Mask: shapes that keep part of the picture, or take part of it
+/// away, for every kind that draws one - video, image, shape, text, a
+/// layer and a compound clip alike. Its own section beside Animate,
+/// where the mask controls used to sit inside Basic for footage only.
+export component MaskPanel inherits VerticalLayout {
+    in property <SelectedClipData> selected;
+
+    callback set(field: ClipField, value: float);
+    callback commit();
+
+    property <float> mask-x;
+    property <float> mask-y;
+    property <float> mask-width;
+    property <float> mask-height;
+    property <float> mask-rotation;
+    property <float> mask-roundness;
+    property <float> mask-feather;
+    property <float> mask-expand;
+    property <float> mask-opacity;
+    /// The current mask's shape, as the picker orders them: -1 for none.
+    property <int> mask: root.selected.mask;
+    property <[Glyph]> mask-glyphs: [
+        Glyph.mask-linear,
+        Glyph.mask-mirror,
+        Glyph.mask-circle,
+        Glyph.mask-rectangle,
+        Glyph.mask-heart,
+        Glyph.mask-star
+    ];
+    /// How a mask joins the ones above it, as the model orders them.
+    property <[string]> mask-modes: [
+        I18n.t("mask.add"),
+        I18n.t("mask.subtract"),
+        I18n.t("mask.intersect"),
+        I18n.t("common.none")
+    ];
+    property <[string]> mask-names: [
+        I18n.t("mask.linear"),
+        I18n.t("mask.mirror"),
+        I18n.t("mask.circle"),
+        I18n.t("mask.rectangle"),
+        I18n.t("mask.heart"),
+        I18n.t("mask.star")
+    ];
+
+    function seed() {
+        root.mask-x = root.selected.mask-x;
+        root.mask-y = root.selected.mask-y;
+        root.mask-width = root.selected.mask-width;
+        root.mask-height = root.selected.mask-height;
+        root.mask-rotation = root.selected.mask-rotation;
+        root.mask-roundness = root.selected.mask-roundness;
+        root.mask-feather = root.selected.mask-feather;
+        root.mask-expand = root.selected.mask-expand;
+        root.mask-opacity = root.selected.mask-opacity;
+    }
+
+    init => { root.seed(); }
+    changed selected => { root.seed(); }
+
+    // The masks: shapes that keep part of the picture, or take part of it
+    // away, top first. The row of shapes adds one; the list picks the one
+    // the numbers below and the monitor's grips work on, its order and its
+    // mode - add, subtract, intersect, or cut nothing and wait for a layer
+    // or an effect. Each number keys on the mask itself. Drawn on the
+    // picture as it is seen, so they move with the clip.
+    Section {
+        first: true;
+        mask-header := SectionHeader {
+            title: I18n.t("mask.title");
+            collapsible: true;
+            summary: root.selected.masks.length == 0 ? I18n.t("common.none")
+                : root.selected.masks.length > 1 ? I18n.t1("mask.count", root.selected.masks.length)
+                : root.mask < 0 ? I18n.t("mask.title")
+                : root.mask-names[Math.min(root.mask, root.mask-names.length - 1)]
+                    + (root.selected.mask-invert ? " · " + I18n.t("mask.invert") : "");
+        }
+
+        if mask-header.open: SectionBody {
+            // A new mask of each shape, put at the end and picked.
+            HorizontalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                spacing: 4px;
+                for glyph[index] in root.mask-glyphs: ToolButton {
+                    glyph: glyph;
+                    label: I18n.t1("mask.addShape", root.mask-names[index]);
+                    clicked => { root.set(ClipField.mask-add, index); root.commit(); }
+                }
+            }
+
+            // The list, top first; the current one is lit and carries its
+            // order and removal, the way an effect's card does.
+            for row[index] in root.selected.masks: Rectangle {
+                height: 30px;
+                property <bool> current: index == root.selected.mask-index;
+                background: self.current ? Theme.field-active : row-touch.has-hover ? Theme.field-hover : transparent;
+                border-radius: Theme.r;
+
+                row-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.set(ClipField.mask-select, index); root.commit(); }
+                }
+
+                HorizontalLayout {
+                    padding-left: Theme.pad;
+                    padding-right: 4px;
+                    spacing: 8px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            glyph: row.shape >= 0 ? root.mask-glyphs[Math.min(row.shape, root.mask-glyphs.length - 1)] : Glyph.mask-circle;
+                            size: 14px;
+                            tint: current ? Theme.accent : Theme.fg-muted;
+                        }
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1);
+                        color: current ? Theme.fg : Theme.fg-muted;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: root.mask-modes[Math.min(row.mode, root.mask-modes.length - 1)]
+                            + (row.invert ? " · " + I18n.t("mask.invert") : "");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+
+                    if current && root.selected.masks.length > 1: IconButton {
+                        glyph: Glyph.chevron-up;
+                        label: I18n.t1("clipInspector.moveUp", row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1));
+                        enabled: index > 0;
+                        idle: Theme.fg-dim;
+                        clicked => { root.set(ClipField.mask-move, -1); root.commit(); }
+                    }
+
+                    if current && root.selected.masks.length > 1: IconButton {
+                        glyph: Glyph.chevron-down;
+                        label: I18n.t1("clipInspector.moveDown", row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1));
+                        enabled: index < root.selected.masks.length - 1;
+                        idle: Theme.fg-dim;
+                        clicked => { root.set(ClipField.mask-move, 1); root.commit(); }
+                    }
+
+                    if current: IconButton {
+                        glyph: Glyph.trash;
+                        label: I18n.t1("clipInspector.remove", row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1));
+                        idle: Theme.fg-dim;
+                        danger: true;
+                        clicked => { root.set(ClipField.mask-remove, 0); root.commit(); }
+                    }
+                }
+            }
+
+            // The current mask: its shape, its mode, its invert.
+            if root.mask >= 0: HorizontalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                spacing: 4px;
+                for glyph[index] in root.mask-glyphs: ToolButton {
+                    glyph: glyph;
+                    label: root.mask-names[index];
+                    checked: root.mask == index;
+                    clicked => { root.set(ClipField.mask-shape, index); root.commit(); }
+                }
+            }
+
+            if root.mask >= 0: Row {
+                label: I18n.t("common.mode");
+                Select {
+                    options: root.mask-modes;
+                    property <int> shown: root.selected.mask-mode;
+                    current: self.shown;
+                    changed shown => { self.current = self.shown; }
+                    changed(index) => { root.set(ClipField.mask-mode, index); root.commit(); }
+                }
+            }
+
+            if root.mask >= 0: SwitchRow {
+                label: I18n.t("mask.invert");
+                checked: root.selected.mask-invert;
+                toggled(on) => { root.set(ClipField.mask-invert, on ? 1 : 0); root.commit(); }
+            }
+
+            if root.mask >= 0: Param {
+                label: I18n.t("common.positionX");
+                keyable: true;
+                field: ClipField.mask-x;
+                value <=> root.mask-x;
+                minimum: -1;
+                maximum: 1;
+                step: 0.005;
+                default-value: 0;
+                fmt: ParamFormat.centred;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.mask-x, v); root.commit(); }
+            }
+
+            if root.mask >= 0: Param {
+                label: I18n.t("common.positionY");
+                keyable: true;
+                field: ClipField.mask-y;
+                value <=> root.mask-y;
+                minimum: -1;
+                maximum: 1;
+                step: 0.005;
+                default-value: 0;
+                fmt: ParamFormat.centred;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.mask-y, v); root.commit(); }
+            }
+
+            // A line has no size, and a mirror only its thickness.
+            if root.mask >= 2: Param {
+                label: I18n.t("common.width");
+                keyable: true;
+                field: ClipField.mask-width;
+                value <=> root.mask-width;
+                minimum: 0.01;
+                maximum: 4;
+                step: 0.01;
+                default-value: 0.66;
+                fmt: ParamFormat.fraction;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.mask-width, v); root.commit(); }
+            }
+
+            if root.mask >= 1: Param {
+                label: root.mask == 1 ? I18n.t("mask.thickness") : I18n.t("common.height");
+                keyable: true;
+                field: ClipField.mask-height;
+                value <=> root.mask-height;
+                minimum: 0.01;
+                maximum: 4;
+                step: 0.01;
+                default-value: root.mask == 1 ? 0.33 : 0.66;
+                fmt: ParamFormat.fraction;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.mask-height, v); root.commit(); }
+            }
+
+            if root.mask >= 0: Param {
+                label: I18n.t("common.rotation");
+                keyable: true;
+                field: ClipField.mask-rotation;
+                value <=> root.mask-rotation;
+                minimum: -180;
+                maximum: 180;
+                step: 1;
+                default-value: 0;
+                fmt: ParamFormat.degrees;
+                unit: "°";
+                changed(v) => { root.set(ClipField.mask-rotation, v); root.commit(); }
+            }
+
+            if root.mask == 3: Param {
+                label: I18n.t("mask.roundness");
+                keyable: true;
+                field: ClipField.mask-roundness;
+                value <=> root.mask-roundness;
+                minimum: 0;
+                maximum: 1;
+                step: 0.01;
+                default-value: 0;
+                fmt: ParamFormat.fraction;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.mask-roundness, v); root.commit(); }
+            }
+
+            if root.mask >= 0: Param {
+                label: I18n.t("clipInspector.feather");
+                keyable: true;
+                field: ClipField.mask-feather;
+                value <=> root.mask-feather;
+                minimum: 0;
+                maximum: 1;
+                step: 0.01;
+                default-value: 0;
+                fmt: ParamFormat.fraction;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.mask-feather, v); root.commit(); }
+            }
+
+            // The edge moved out, or in below zero, the feather staying
+            // centred on it.
+            if root.mask >= 0: Param {
+                label: I18n.t("mask.expand");
+                keyable: true;
+                field: ClipField.mask-expand;
+                value <=> root.mask-expand;
+                minimum: -0.5;
+                maximum: 0.5;
+                step: 0.005;
+                default-value: 0;
+                fmt: ParamFormat.centred;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.mask-expand, v); root.commit(); }
+            }
+
+            if root.mask >= 0: Param {
+                label: I18n.t("common.opacity");
+                keyable: true;
+                field: ClipField.mask-opacity;
+                value <=> root.mask-opacity;
+                minimum: 0;
+                maximum: 1;
+                step: 0.01;
+                default-value: 1;
+                fmt: ParamFormat.fraction;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.mask-opacity, v); root.commit(); }
+            }
+        }
+    }
+
+}
+
 export component VideoPanel inherits VerticalLayout {
     in property <SelectedClipData> selected;
     /// The picture's chain and its knobs, for the cutout section: keying is
@@ -1555,15 +1889,6 @@ export component VideoPanel inherits VerticalLayout {
     property <float> crop-right;
     property <float> crop-bottom;
     property <float> feather;
-    property <float> mask-x;
-    property <float> mask-y;
-    property <float> mask-width;
-    property <float> mask-height;
-    property <float> mask-rotation;
-    property <float> mask-roundness;
-    property <float> mask-feather;
-    property <float> mask-expand;
-    property <float> mask-opacity;
     property <float> smoothness;
     property <float> max-zoom;
     /// The current mask's shape, as the picker orders them: -1 for none.
@@ -1596,15 +1921,6 @@ export component VideoPanel inherits VerticalLayout {
         root.feather = root.selected.cutout-feather;
         root.smoothness = root.selected.stabilize-smoothness;
         root.max-zoom = root.selected.stabilize-max-zoom;
-        root.mask-x = root.selected.mask-x;
-        root.mask-y = root.selected.mask-y;
-        root.mask-width = root.selected.mask-width;
-        root.mask-height = root.selected.mask-height;
-        root.mask-rotation = root.selected.mask-rotation;
-        root.mask-roundness = root.selected.mask-roundness;
-        root.mask-feather = root.selected.mask-feather;
-        root.mask-expand = root.selected.mask-expand;
-        root.mask-opacity = root.selected.mask-opacity;
         root.scale = root.selected.scale;
         root.offset-x = root.selected.offset-x;
         root.offset-y = root.selected.offset-y;
@@ -2137,275 +2453,6 @@ export component VideoPanel inherits VerticalLayout {
         }
     }
 
-    // The masks: shapes that keep part of the picture, or take part of it
-    // away, top first. The row of shapes adds one; the list picks the one
-    // the numbers below and the monitor's grips work on, its order and its
-    // mode - add, subtract, intersect, or cut nothing and wait for a layer
-    // or an effect. Each number keys on the mask itself. Drawn on the
-    // picture as it is seen, so they move with the clip.
-    if root.selected.kind == ClipKind.video || root.selected.kind == ClipKind.image: Section {
-        mask-header := SectionHeader {
-            title: I18n.t("mask.title");
-            collapsible: true;
-            summary: root.selected.masks.length == 0 ? I18n.t("common.none")
-                : root.selected.masks.length > 1 ? I18n.t1("mask.count", root.selected.masks.length)
-                : root.mask < 0 ? I18n.t("mask.title")
-                : root.mask-names[Math.min(root.mask, root.mask-names.length - 1)]
-                    + (root.selected.mask-invert ? " · " + I18n.t("mask.invert") : "");
-        }
-
-        if mask-header.open: SectionBody {
-            // A new mask of each shape, put at the end and picked.
-            HorizontalLayout {
-                padding-left: Theme.pad;
-                padding-right: Theme.pad;
-                spacing: 4px;
-                for glyph[index] in root.mask-glyphs: ToolButton {
-                    glyph: glyph;
-                    label: I18n.t1("mask.addShape", root.mask-names[index]);
-                    clicked => { root.set(ClipField.mask-add, index); root.commit(); }
-                }
-            }
-
-            // The list, top first; the current one is lit and carries its
-            // order and removal, the way an effect's card does.
-            for row[index] in root.selected.masks: Rectangle {
-                height: 30px;
-                property <bool> current: index == root.selected.mask-index;
-                background: self.current ? Theme.field-active : row-touch.has-hover ? Theme.field-hover : transparent;
-                border-radius: Theme.r;
-
-                row-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.set(ClipField.mask-select, index); root.commit(); }
-                }
-
-                HorizontalLayout {
-                    padding-left: Theme.pad;
-                    padding-right: 4px;
-                    spacing: 8px;
-
-                    VerticalLayout {
-                        alignment: center;
-                        Icon {
-                            glyph: row.shape >= 0 ? root.mask-glyphs[Math.min(row.shape, root.mask-glyphs.length - 1)] : Glyph.mask-circle;
-                            size: 14px;
-                            tint: current ? Theme.accent : Theme.fg-muted;
-                        }
-                    }
-
-                    Text {
-                        horizontal-stretch: 1;
-                        text: row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1);
-                        color: current ? Theme.fg : Theme.fg-muted;
-                        font-size: Theme.fs;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    Text {
-                        text: root.mask-modes[Math.min(row.mode, root.mask-modes.length - 1)]
-                            + (row.invert ? " · " + I18n.t("mask.invert") : "");
-                        color: Theme.fg-dim;
-                        font-size: Theme.fs-xs;
-                        vertical-alignment: center;
-                    }
-
-                    if current && root.selected.masks.length > 1: IconButton {
-                        glyph: Glyph.chevron-up;
-                        label: I18n.t1("clipInspector.moveUp", row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1));
-                        enabled: index > 0;
-                        idle: Theme.fg-dim;
-                        clicked => { root.set(ClipField.mask-move, -1); root.commit(); }
-                    }
-
-                    if current && root.selected.masks.length > 1: IconButton {
-                        glyph: Glyph.chevron-down;
-                        label: I18n.t1("clipInspector.moveDown", row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1));
-                        enabled: index < root.selected.masks.length - 1;
-                        idle: Theme.fg-dim;
-                        clicked => { root.set(ClipField.mask-move, 1); root.commit(); }
-                    }
-
-                    if current: IconButton {
-                        glyph: Glyph.trash;
-                        label: I18n.t1("clipInspector.remove", row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1));
-                        idle: Theme.fg-dim;
-                        danger: true;
-                        clicked => { root.set(ClipField.mask-remove, 0); root.commit(); }
-                    }
-                }
-            }
-
-            // The current mask: its shape, its mode, its invert.
-            if root.mask >= 0: HorizontalLayout {
-                padding-left: Theme.pad;
-                padding-right: Theme.pad;
-                spacing: 4px;
-                for glyph[index] in root.mask-glyphs: ToolButton {
-                    glyph: glyph;
-                    label: root.mask-names[index];
-                    checked: root.mask == index;
-                    clicked => { root.set(ClipField.mask-shape, index); root.commit(); }
-                }
-            }
-
-            if root.mask >= 0: Row {
-                label: I18n.t("common.mode");
-                Select {
-                    options: root.mask-modes;
-                    property <int> shown: root.selected.mask-mode;
-                    current: self.shown;
-                    changed shown => { self.current = self.shown; }
-                    changed(index) => { root.set(ClipField.mask-mode, index); root.commit(); }
-                }
-            }
-
-            if root.mask >= 0: SwitchRow {
-                label: I18n.t("mask.invert");
-                checked: root.selected.mask-invert;
-                toggled(on) => { root.set(ClipField.mask-invert, on ? 1 : 0); root.commit(); }
-            }
-
-            if root.mask >= 0: Param {
-                label: I18n.t("common.positionX");
-                keyable: true;
-                field: ClipField.mask-x;
-                value <=> root.mask-x;
-                minimum: -1;
-                maximum: 1;
-                step: 0.005;
-                default-value: 0;
-                fmt: ParamFormat.centred;
-                unit: "%";
-                unit-scale: 100;
-                changed(v) => { root.set(ClipField.mask-x, v); root.commit(); }
-            }
-
-            if root.mask >= 0: Param {
-                label: I18n.t("common.positionY");
-                keyable: true;
-                field: ClipField.mask-y;
-                value <=> root.mask-y;
-                minimum: -1;
-                maximum: 1;
-                step: 0.005;
-                default-value: 0;
-                fmt: ParamFormat.centred;
-                unit: "%";
-                unit-scale: 100;
-                changed(v) => { root.set(ClipField.mask-y, v); root.commit(); }
-            }
-
-            // A line has no size, and a mirror only its thickness.
-            if root.mask >= 2: Param {
-                label: I18n.t("common.width");
-                keyable: true;
-                field: ClipField.mask-width;
-                value <=> root.mask-width;
-                minimum: 0.01;
-                maximum: 4;
-                step: 0.01;
-                default-value: 0.66;
-                fmt: ParamFormat.fraction;
-                unit: "%";
-                unit-scale: 100;
-                changed(v) => { root.set(ClipField.mask-width, v); root.commit(); }
-            }
-
-            if root.mask >= 1: Param {
-                label: root.mask == 1 ? I18n.t("mask.thickness") : I18n.t("common.height");
-                keyable: true;
-                field: ClipField.mask-height;
-                value <=> root.mask-height;
-                minimum: 0.01;
-                maximum: 4;
-                step: 0.01;
-                default-value: root.mask == 1 ? 0.33 : 0.66;
-                fmt: ParamFormat.fraction;
-                unit: "%";
-                unit-scale: 100;
-                changed(v) => { root.set(ClipField.mask-height, v); root.commit(); }
-            }
-
-            if root.mask >= 0: Param {
-                label: I18n.t("common.rotation");
-                keyable: true;
-                field: ClipField.mask-rotation;
-                value <=> root.mask-rotation;
-                minimum: -180;
-                maximum: 180;
-                step: 1;
-                default-value: 0;
-                fmt: ParamFormat.degrees;
-                unit: "°";
-                changed(v) => { root.set(ClipField.mask-rotation, v); root.commit(); }
-            }
-
-            if root.mask == 3: Param {
-                label: I18n.t("mask.roundness");
-                keyable: true;
-                field: ClipField.mask-roundness;
-                value <=> root.mask-roundness;
-                minimum: 0;
-                maximum: 1;
-                step: 0.01;
-                default-value: 0;
-                fmt: ParamFormat.fraction;
-                unit: "%";
-                unit-scale: 100;
-                changed(v) => { root.set(ClipField.mask-roundness, v); root.commit(); }
-            }
-
-            if root.mask >= 0: Param {
-                label: I18n.t("clipInspector.feather");
-                keyable: true;
-                field: ClipField.mask-feather;
-                value <=> root.mask-feather;
-                minimum: 0;
-                maximum: 1;
-                step: 0.01;
-                default-value: 0;
-                fmt: ParamFormat.fraction;
-                unit: "%";
-                unit-scale: 100;
-                changed(v) => { root.set(ClipField.mask-feather, v); root.commit(); }
-            }
-
-            // The edge moved out, or in below zero, the feather staying
-            // centred on it.
-            if root.mask >= 0: Param {
-                label: I18n.t("mask.expand");
-                keyable: true;
-                field: ClipField.mask-expand;
-                value <=> root.mask-expand;
-                minimum: -0.5;
-                maximum: 0.5;
-                step: 0.005;
-                default-value: 0;
-                fmt: ParamFormat.centred;
-                unit: "%";
-                unit-scale: 100;
-                changed(v) => { root.set(ClipField.mask-expand, v); root.commit(); }
-            }
-
-            if root.mask >= 0: Param {
-                label: I18n.t("common.opacity");
-                keyable: true;
-                field: ClipField.mask-opacity;
-                value <=> root.mask-opacity;
-                minimum: 0;
-                maximum: 1;
-                step: 0.01;
-                default-value: 1;
-                fmt: ParamFormat.fraction;
-                unit: "%";
-                unit-scale: 100;
-                changed(v) => { root.set(ClipField.mask-opacity, v); root.commit(); }
-            }
-        }
-    }
-
     // What is cut off the source before it is fitted. Fractions of the
     // source's own edges, so a crop survives a change of output size.
     if !root.figure: Section {
@@ -2799,6 +2846,8 @@ export component TransitionPanel inherits VerticalLayout {
 
     /// Taken off, leaving a plain cut.
     callback remove();
+    /// Every knob back to its default.
+    callback reset();
     /// Set to a new length - clamped as applying one is, so this can never
     /// ask for more than the cut can give it.
     callback duration-set(seconds: float);
@@ -2844,6 +2893,14 @@ export component TransitionPanel inherits VerticalLayout {
                     }
                 }
 
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: I18n.t("clipInspector.reset");
+                        ghost: true;
+                        clicked => { root.reset(); }
+                    }
+                }
                 VerticalLayout {
                     alignment: center;
                     IconButton {

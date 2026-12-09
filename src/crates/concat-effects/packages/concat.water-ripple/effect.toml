@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.water-ripple"
+name = "Water Ripple"
+kind = "transition"
+category = "Ripple"
+order = 20
+intensity = "amount"
+description = "The shot ripples like water and the next surfaces through it."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

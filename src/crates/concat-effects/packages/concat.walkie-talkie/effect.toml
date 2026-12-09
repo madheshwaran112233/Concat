@@ -1,0 +1,24 @@
+[effect]
+id = "concat.walkie-talkie"
+name = "Walkie-Talkie"
+kind = "audio"
+category = "Voice"
+order = 32
+intensity = "amount"
+aliases = ["walkie", "cb"]
+description = "Crackly and narrow, over a handheld radio. Over."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+]
+chain = "highpass=f=450,lowpass=f=2900,equalizer=f=1700:t=q:w=1.6:g={fixed(3 + 3 * strength, 2)},acrusher=bits=8:mode=log:mix={fixed(0.25 + 0.4 * strength, 2)},alimiter=limit=0.88"

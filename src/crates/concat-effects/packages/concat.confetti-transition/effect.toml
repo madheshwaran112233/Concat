@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.confetti-transition"
+name = "Confetti"
+kind = "transition"
+category = "Shapes"
+order = 32
+intensity = "amount"
+description = "Confetti bursts across the cut and settles on the next shot."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

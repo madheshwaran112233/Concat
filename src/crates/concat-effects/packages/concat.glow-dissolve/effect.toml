@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.glow-dissolve"
+name = "Glow Dissolve"
+kind = "transition"
+category = "Light"
+order = 21
+intensity = "amount"
+description = "The shot blooms with light as it melts into the next."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

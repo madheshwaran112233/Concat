@@ -1,0 +1,24 @@
+[effect]
+id = "concat.slow-mo"
+name = "Slow-Mo"
+kind = "audio"
+category = "Voice"
+order = 40
+intensity = "pitch"
+aliases = ["slow", "slow-motion"]
+description = "Slow, deep and dragging. The length stretches as it falls."
+
+[[param]]
+key = "pitch"
+label = "Pitch"
+min = -12
+max = -4
+default = -8
+step = 0.5
+unit = "st"
+
+[ffmpeg]
+let = [
+  "ratio = pow(2, pitch / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,highpass=f=45,equalizer=f=120:t=q:w=1.0:g=3,alimiter=limit=0.94:attack=5:release=60"

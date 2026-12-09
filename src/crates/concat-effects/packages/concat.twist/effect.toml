@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.twist"
+name = "Twist"
+kind = "transition"
+category = "Zoom"
+order = 24
+intensity = "amount"
+description = "The shot twists around its centre and untwists as the next."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

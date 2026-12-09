@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.tilt-shift"
+name = "Tilt-Shift"
+kind = "effect"
+category = "Blur"
+order = 31
+intensity = "amount"
+description = "A sharp band through the middle, blurred above and below, like a miniature."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

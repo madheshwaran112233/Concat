@@ -174,6 +174,15 @@ impl Studio {
                 self.selection = vec![id.to_owned()];
                 self.split_at(at, true);
             }
+            "split-scenes" => self.split_by_scenes(id),
+            "make-compound" => self.make_compound(id),
+            "open-compound" => self.open_compound(id),
+            "break-compound" => self.break_compound(id),
+            "save-preset-effects" => self.save_preset(id, crate::clip_presets::PresetKind::Effects),
+            "save-preset-effects-sound" => {
+                self.save_preset(id, crate::clip_presets::PresetKind::EffectsSound)
+            }
+            "save-preset-clip" => self.save_preset(id, crate::clip_presets::PresetKind::Clip),
             "freeze" => self.freeze_at_playhead(),
             // The clip right-clicked, or the selection when it is one of
             // it, as Delete takes it.

@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.camcorder"
+name = "Camcorder"
+kind = "effect"
+category = "Retro"
+order = 32
+intensity = "amount"
+description = "Home-video colour, softness and a date-stamp corner glow."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

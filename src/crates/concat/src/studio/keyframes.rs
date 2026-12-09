@@ -1055,6 +1055,46 @@ impl Studio {
             return Default::default();
         };
         let (mut knobs, mut choices) = (Vec::new(), Vec::new());
+        // Every transition answers to speed; one with no direction of its
+        // own also answers to the generic turn. Reserved keys the
+        // catalogue honours in transition_pass.
+        knobs.push(AppliedParamData {
+            entry: 0,
+            key: concat_effects::catalogue::TRANSITION_SPEED.into(),
+            label: t("clipInspector.transitionSpeed").into(),
+            group: "".into(),
+            unit: "x".into(),
+            min: 0.25,
+            max: 3.0,
+            step: 0.05,
+            default_value: 1.0,
+            value: doc_view::param_or(transition, concat_effects::catalogue::TRANSITION_SPEED, 1.0)
+                as f32,
+            fmt: format_of("x"),
+            keyable: false,
+            keyed: false,
+            here: false,
+            prev: false,
+            next: false,
+        });
+        if package.manifest.param("direction").is_none() {
+            let value =
+                doc_view::param_or(transition, concat_effects::catalogue::TRANSITION_TURN, 0.0);
+            choices.push(crate::ui::TransitionChoiceData {
+                key: concat_effects::catalogue::TRANSITION_TURN.into(),
+                label: t("clipInspector.transitionDirection").into(),
+                options: ModelRc::new(VecModel::from(vec![
+                    SharedString::from(t("clipInspector.turnNormal")),
+                    SharedString::from(t("clipInspector.turnFlipHorizontal")),
+                    SharedString::from(t("clipInspector.turnFlipVertical")),
+                    SharedString::from(t("clipInspector.turnRotate180")),
+                    SharedString::from(t("clipInspector.turnTranspose")),
+                    SharedString::from(t("clipInspector.turnAntiTranspose")),
+                ])),
+                values: ModelRc::new(VecModel::from(vec![0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0])),
+                current: value.round().clamp(0.0, 5.0) as i32,
+            });
+        }
         for param in &package.manifest.params {
             let value = doc_view::param_or(transition, &param.key, param.default);
             match param.kind {
@@ -2259,6 +2299,78 @@ impl Studio {
             ),
             rule(),
         ];
+        // Split by scenes, under Split at playhead: a video's row
+        // alone, since only footage has shots to find.
+        if kind == Kind::Video {
+            rows.insert(
+                5,
+                action(
+                    "split-scenes",
+                    t("studio.splitByScenes"),
+                    Glyph::Split,
+                    "",
+                    !locked,
+                ),
+            );
+        }
+        // Compound clips and presets, on the group the menu acts on:
+        // the selection when this clip is one of it, else this clip.
+        {
+            let group: Vec<&str> = if self.selection.iter().any(|held| held == id) {
+                self.selection.iter().map(String::as_str).collect()
+            } else {
+                vec![id]
+            };
+            let group_locked = group
+                .iter()
+                .filter_map(|held| self.clip(held))
+                .any(|held| self.lane_locked(held.lane));
+            rows.push(action(
+                "make-compound",
+                t("studio.makeCompoundClip"),
+                Glyph::Slot,
+                "",
+                !group_locked,
+            ));
+            if matches!(clip.content, Content::Nest(_)) {
+                rows.push(action(
+                    "open-compound",
+                    t("studio.openCompoundClip"),
+                    Glyph::Folder,
+                    "",
+                    true,
+                ));
+                rows.push(action(
+                    "break-compound",
+                    t("studio.breakCompoundClip"),
+                    Glyph::Split,
+                    "",
+                    !locked,
+                ));
+            }
+            rows.push(action(
+                "save-preset-effects",
+                t("studio.saveEffectsPreset"),
+                Glyph::Tag,
+                "",
+                true,
+            ));
+            rows.push(action(
+                "save-preset-effects-sound",
+                t("studio.saveEffectsSoundPreset"),
+                Glyph::Tag,
+                "",
+                true,
+            ));
+            rows.push(action(
+                "save-preset-clip",
+                t("studio.saveClipPreset"),
+                Glyph::Tag,
+                "",
+                true,
+            ));
+            rows.push(rule());
+        }
         // The picture sized to the frame, whole or covering it: beside the
         // inspector's two buttons, where a vertical cut is assembled clip
         // by clip.

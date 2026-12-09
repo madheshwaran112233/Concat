@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.zoom-in"
+name = "Zoom In"
+kind = "transition"
+category = "Zoom"
+order = 20
+intensity = "amount"
+description = "The camera dives into the shot and lands in the next."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

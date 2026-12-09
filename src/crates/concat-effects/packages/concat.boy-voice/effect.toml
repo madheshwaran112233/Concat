@@ -1,0 +1,24 @@
+[effect]
+id = "concat.boy-voice"
+name = "Boy Voice"
+kind = "audio"
+category = "Voice"
+order = 19
+intensity = "pitch"
+aliases = ["boy", "young"]
+description = "A younger, lighter boy voice."
+
+[[param]]
+key = "pitch"
+label = "Pitch"
+min = 0
+max = 4
+default = 1.5
+step = 0.5
+unit = "st"
+
+[ffmpeg]
+let = [
+  "ratio = pow(2, pitch / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=85,equalizer=f=250:t=q:w=1.0:g=-1.2,equalizer=f=3800:t=q:w=0.9:g=2.2,alimiter=limit=0.94:attack=5:release=60"

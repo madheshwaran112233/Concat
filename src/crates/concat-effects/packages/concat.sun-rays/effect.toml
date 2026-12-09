@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.sun-rays"
+name = "Sun Rays"
+kind = "effect"
+category = "Light"
+order = 32
+intensity = "amount"
+description = "Warm rays streaming from a corner of the frame."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

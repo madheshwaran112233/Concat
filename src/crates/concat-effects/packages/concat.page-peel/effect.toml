@@ -1,0 +1,13 @@
+format = 2
+
+[effect]
+id = "concat.page-peel"
+name = "Page Peel"
+kind = "transition"
+category = "3D"
+order = 21
+description = "The corner of the shot peels back like a page, uncovering the next."
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

@@ -12,7 +12,7 @@ import { EffectData } from "../demo/effects-panel.slint";
 import {
     AdjustPanel, AppliedEntryData, AppliedParamData, AudioPanel, BackgroundRows, BeatsPanel, ProcessorRows,
     TransitionChoiceData,
-    AnimatePanel, CatalogueEntryData, ChainChoiceData, ColourKnobData, EnhancePanel, FilterPanel, PresetStack,
+    AnimatePanel, CatalogueEntryData, MaskPanel, ChainChoiceData, ColourKnobData, EnhancePanel, FilterPanel, PresetStack,
     TransitionPanel, VideoPanel,
 } from "../inspector/clip-inspector.slint";
 import {
@@ -290,6 +290,7 @@ export component ConfigPane inherits Rectangle {
     callback clip-enhance-preview();
     callback clip-enhance-run();
     callback transition-remove();
+    callback transition-reset();
     callback transition-duration-set(seconds: float);
     callback transition-param-set(key: string, value: float);
 
@@ -320,6 +321,9 @@ export component ConfigPane inherits Rectangle {
     /// tab's sections, so an adjustment layer is graded the way a clip is.
     property <bool> is-layer: root.selected.kind == ClipKind.filter || root.selected.kind == ClipKind.effect
         || root.selected.kind == ClipKind.adjustment || root.selected.kind == ClipKind.transition;
+    /// A transition clip combines two stacks through its shader; it has
+    /// no picture of its own to mask, so it gets no Mask section.
+    property <bool> is-transition: root.selected.kind == ClipKind.transition;
     /// A sound layer gets one tab, Audio, for the filter layer's reason:
     /// its strength and ramps, then its chain and the sound library -
     /// the Audio effects page a sound clip has, over everything heard.
@@ -412,7 +416,7 @@ export component ConfigPane inherits Rectangle {
 
     /// The sections of the current tab, as the dropdown lists them.
     property <[string]> sections: root.heading == "Video"
-            ? (root.is-shape ? ["Shape", "Basic", "Animate"] : ["Basic", "Enhance", "Adjust", "Animate"])
+            ? (root.is-shape ? ["Shape", "Basic", "Animate", "Mask"] : ["Basic", "Enhance", "Adjust", "Animate", "Mask"])
         // Audio's chain library is a page of its own, beside the level,
         // fades and treatments rather than under them, the way Video's
         // Adjust sits beside its Basic. Named apart from Video's "Basic"
@@ -423,8 +427,8 @@ export component ConfigPane inherits Rectangle {
                 : root.is-sound-layer ? ["Layer", "AudioEffects"]
                 : ["Sound", "AudioEffects"])
         : root.heading == "Effects" ? ["Effects"]
-        : root.heading == "Text" ? ["Text", "Animate"]
-        : ["Layer", "Adjust", "Effects"];
+        : root.heading == "Text" ? ["Text", "Animate", "Mask"]
+        : (root.is-transition ? ["Layer", "Adjust", "Effects"] : ["Layer", "Adjust", "Effects", "Mask"]);
     /// A mark for each section, in the same order: where the clip sits,
     /// what makes it better, its colour's knobs; its level and its sound's
     /// chain; a layer's own strength, then its colour and its chain.
@@ -434,15 +438,16 @@ export component ConfigPane inherits Rectangle {
     property <[Glyph]> section-icons;
     pure function section-marks() -> [Glyph] {
         return root.heading == "Video"
-            ? (root.is-shape ? [Glyph.shapes, Glyph.move, Glyph.circle-play]
-                : [Glyph.move, Glyph.wand, Glyph.sliders, Glyph.circle-play])
+            ? (root.is-shape ? [Glyph.shapes, Glyph.move, Glyph.circle-play, Glyph.mask-circle]
+                : [Glyph.move, Glyph.wand, Glyph.sliders, Glyph.circle-play, Glyph.mask-circle])
         : root.heading == "Audio"
             ? (root.selected.batch-volume ? [Glyph.volume]
                 : root.is-sound-layer ? [Glyph.filter, Glyph.waveform]
                 : [Glyph.volume, Glyph.waveform])
         : root.heading == "Effects" ? [Glyph.sparkle]
-        : root.heading == "Text" ? [Glyph.text-mark, Glyph.circle-play]
-        : [Glyph.filter, Glyph.sliders, Glyph.sparkle];
+        : root.heading == "Text" ? [Glyph.text-mark, Glyph.circle-play, Glyph.mask-circle]
+        : (root.is-transition ? [Glyph.filter, Glyph.sliders, Glyph.sparkle]
+            : [Glyph.filter, Glyph.sliders, Glyph.sparkle, Glyph.mask-circle]);
     }
     /// The sections as the strip shows them. Held, not bound (#768): see
     /// `tabs-shown` / #549 — a bound array rebuilt the strip every frame of
@@ -450,20 +455,23 @@ export component ConfigPane inherits Rectangle {
     property <[string]> sections-shown;
     pure function section-labels() -> [string] {
         return root.heading == "Video"
-            ? (root.is-shape ? [I18n.t("shapePanel.shape"), I18n.t("configPane.basic"), I18n.t("motion.animate")]
+            ? (root.is-shape ? [I18n.t("shapePanel.shape"), I18n.t("configPane.basic"), I18n.t("motion.animate"), I18n.t("mask.title")]
                 : [I18n.t("configPane.basic"), I18n.t("common.enhance"), I18n.t("common.adjust"),
-                    I18n.t("motion.animate")])
+                    I18n.t("motion.animate"), I18n.t("mask.title")])
         : root.heading == "Audio"
             ? (root.selected.batch-volume ? [I18n.t("configPane.basic")]
                 : root.is-sound-layer ? [I18n.t("common.layer"), I18n.t("configPane.audioEffects")]
                 : [I18n.t("configPane.basic"), I18n.t("configPane.audioEffects")])
         : root.heading == "Effects" ? [I18n.t("common.effects")]
-        : root.heading == "Text" ? [I18n.t("common.text"), I18n.t("motion.animate")]
-        : [I18n.t("common.layer"), I18n.t("common.adjust"), I18n.t("common.effects")];
+        : root.heading == "Text" ? [I18n.t("common.text"), I18n.t("motion.animate"), I18n.t("mask.title")]
+        : (root.is-transition
+            ? [I18n.t("common.layer"), I18n.t("common.adjust"), I18n.t("common.effects")]
+            : [I18n.t("common.layer"), I18n.t("common.adjust"), I18n.t("common.effects"), I18n.t("mask.title")]);
     }
     property <string> sections-key: root.heading + ":"
         + (root.is-shape ? "shape" : "") + ":"
         + (root.is-sound-layer ? "sound-layer" : "") + ":"
+        + (root.is-transition ? "transition" : "") + ":"
         + (root.selected.batch-volume ? "batch" : "") + ":"
         + I18n.t("configPane.basic");
     changed sections-key => {
@@ -710,6 +718,7 @@ export component ConfigPane inherits Rectangle {
                     choices: root.transition-choices;
                     param-set(key, value) => { root.transition-param-set(key, value); }
                     remove => { root.transition-remove(); }
+                    reset => { root.transition-reset(); }
                     duration-set(seconds) => { root.transition-duration-set(seconds); }
                 }
             }
@@ -921,6 +930,12 @@ export component ConfigPane inherits Rectangle {
                 }
 
                 if root.showing == "Animate": AnimatePanel {
+                    selected: root.selected;
+                    set(field, value) => { root.clip-set(field, value); }
+                    commit => { root.clip-commit(); }
+                }
+
+                if root.showing == "Mask": MaskPanel {
                     selected: root.selected;
                     set(field, value) => { root.clip-set(field, value); }
                     commit => { root.clip-commit(); }

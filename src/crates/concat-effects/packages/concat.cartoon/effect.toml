@@ -1,0 +1,26 @@
+[effect]
+id = "concat.cartoon"
+name = "Cartoon"
+kind = "audio"
+category = "Voice"
+order = 28
+intensity = "amount"
+aliases = ["cartoon", "animated"]
+description = "Bouncy and exaggerated, straight out of a cartoon."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+  "shift = 3 + 4 * strength",
+  "ratio = pow(2, shift / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=130,vibrato=f=8:d={fixed(0.08 + 0.18 * strength, 3)},equalizer=f=3600:t=q:w=0.9:g=3.5,alimiter=limit=0.94:attack=5:release=60"

@@ -1,0 +1,26 @@
+[effect]
+id = "concat.granny"
+name = "Granny"
+kind = "audio"
+category = "Voice"
+order = 34
+intensity = "amount"
+aliases = ["granny", "grandma"]
+description = "Sweet, wobbly and a little thin, like a dear old granny."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+  "shift = 1.5 + 2 * strength",
+  "ratio = pow(2, shift / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=160,vibrato=f=5.2:d={fixed(0.15 + 0.3 * strength, 3)},equalizer=f=3000:t=q:w=1.0:g=2.5,equalizer=f=220:t=q:w=1.0:g=-2.5,alimiter=limit=0.94:attack=5:release=60"

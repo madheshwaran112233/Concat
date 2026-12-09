@@ -1,0 +1,33 @@
+format = 2
+
+[effect]
+id = "concat.barn-door"
+name = "Barn Door"
+kind = "transition"
+category = "Wipe"
+order = 22
+description = "The next shot opens from the middle like barn doors, or closes in from the sides."
+
+[[param]]
+key = "direction"
+label = "Direction"
+type = "enum"
+values = [0, 1, 2, 3]
+labels = ["Open Sideways", "Open Up and Down", "Close Sideways", "Close Up and Down"]
+min = 0
+max = 3
+step = 1
+default = 0
+
+[[param]]
+key = "softness"
+label = "Softness"
+min = 0
+max = 100
+step = 1
+default = 20
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

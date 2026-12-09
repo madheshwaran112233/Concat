@@ -1,0 +1,24 @@
+[effect]
+id = "concat.helium"
+name = "Helium"
+kind = "audio"
+category = "Voice"
+order = 36
+intensity = "pitch"
+aliases = ["helium", "balloon"]
+description = "Squeaky balloon voice, higher than chipmunk."
+
+[[param]]
+key = "pitch"
+label = "Pitch"
+min = 6
+max = 14
+default = 10
+step = 0.5
+unit = "st"
+
+[ffmpeg]
+let = [
+  "ratio = pow(2, pitch / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=200,equalizer=f=5200:t=q:w=0.8:g=3,alimiter=limit=0.94:attack=5:release=60"

@@ -2946,6 +2946,7 @@ fn live_treatments(treatments: &[Treatment], time: Rational) -> Vec<PlannedTreat
             track: treatment.track,
             effects: treatment.passes_at(time),
             strength: treatment.strength_at(time),
+            masks: treatment.masks_at(time),
             start: treatment.start.as_f64(),
         })
         .collect()
@@ -3574,6 +3575,7 @@ pub fn preview_sources_of(
             track: treatment.track,
             effects: treatment.passes_at(time),
             strength: treatment.strength_at(time),
+            masks: treatment.masks_at(time),
             start: treatment.start.as_f64(),
         })
         .collect();
@@ -3854,6 +3856,7 @@ mod tests {
             track: 1,
             effects: vec![AppliedFilter::new("concat.mono")],
             strength: 1.0,
+            masks: Vec::new(),
             ramp_in: 0.0,
             ramp_out: 0.0,
         };
@@ -3878,6 +3881,7 @@ mod tests {
         // At half strength the ground is between red and that grey.
         let half = Treatment {
             strength: 0.5,
+            masks: Vec::new(),
             ..mono.clone()
         };
         let out = composite_treated(&mut compositor, &stack(Rational::from_int(1)), &[half], &[]);
@@ -3969,6 +3973,7 @@ mod tests {
             track: 3,
             effects: vec![AppliedFilter::new("concat.mono")],
             strength: 1.0,
+            masks: Vec::new(),
             ramp_in: 0.0,
             ramp_out: 0.0,
         };

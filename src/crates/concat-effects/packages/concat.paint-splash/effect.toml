@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.paint-splash"
+name = "Paint Splash"
+kind = "transition"
+category = "Shapes"
+order = 33
+intensity = "amount"
+description = "A splash of paint spreads over the shot and dries into the next."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

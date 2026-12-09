@@ -1,0 +1,13 @@
+[[case]]
+name = "default"
+chain = "aresample=48000,asetrate=30944.887403,aresample=48000,atempo=1.55114476,highpass=f=40,equalizer=f=90:t=q:w=1.0:g=5.60,equalizer=f=3000:t=q:w=0.9:g=-3,aecho=0.85:0.85:220:0.141,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "minimum"
+at = "min"
+chain = "aresample=48000,asetrate=35959.369845,aresample=48000,atempo=1.33483985,highpass=f=40,equalizer=f=90:t=q:w=1.0:g=3.00,equalizer=f=3000:t=q:w=0.9:g=-3,aecho=0.85:0.85:220:0.050,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "maximum"
+at = "max"
+chain = "aresample=48000,asetrate=28540.970760,aresample=48000,atempo=1.68179283,highpass=f=40,equalizer=f=90:t=q:w=1.0:g=7.00,equalizer=f=3000:t=q:w=0.9:g=-3,aecho=0.85:0.85:220:0.190,alimiter=limit=0.94:attack=5:release=60"

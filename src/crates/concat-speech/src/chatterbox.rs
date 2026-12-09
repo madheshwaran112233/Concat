@@ -10,7 +10,9 @@
 //! that writes speech tokens one at a time with a key-value cache behind
 //! it, and a decoder that turns the tokens into sound. The text can carry
 //! tags the model was taught - `[laugh]`, `[chuckle]`, `[sigh]` - and it
-//! reads them as what they say.
+//! reads them as what they say. Emotion tags (`[excited]`, `[sad]`, ...)
+//! the model was not taught are stripped and mapped to per-segment
+//! sampling temperature plus pitch/tempo/gain shaping; see `concat_speech::emotion`.
 //!
 //! The bundle is the quantised export, nine files and a little over a
 //! gigabyte, fetched one by one into `<app data>/tts-models/<id>/onnx/`
@@ -45,6 +47,7 @@ use ort::session::Session;
 use ort::value::Tensor;
 
 use crate::DownloadProgress;
+use crate::emotion::{Emotion, emotion_named, segments_with, shape, throat_clear};
 use crate::tts::ReadError;
 
 /// The bundle id, as the settings panel and a request name it.
@@ -392,6 +395,10 @@ impl Engine {
         &self,
         text: &str,
         reference: &[f32],
+        emotion_strength: f32,
+        global_emotion: &str,
+        speed: f32,
+        stability: f32,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(f32),
     ) -> Result<Vec<f32>, ReadError> {
@@ -402,39 +409,88 @@ impl Engine {
             reference.len() as f32 / SAMPLE_RATE as f32
         );
         let voice = self.hear(reference)?;
-        // The text as the model was trained to see it: capitalised, one
-        // space between words, plain punctuation, and a full stop at the
-        // end, which is what tells it to stop.
-        let text = punc_norm(text);
-        let chunks = chunks(&text);
-        if chunks.is_empty() {
+        // Emotion tags split the script into deliveries; each segment's
+        // text is then as the model was trained to see it: capitalised,
+        // one space between words, plain punctuation, a full stop to end.
+        let strength = if emotion_strength.is_finite() {
+            emotion_strength.clamp(0.0, 1.5)
+        } else {
+            1.0
+        };
+        let mut pieces: Vec<(String, Emotion, f32, bool)> = Vec::new();
+        for segment in segments_with(text, emotion_named(global_emotion)) {
+            let mut first = true;
+            for chunk in chunks(&punc_norm(&segment.text)) {
+                pieces.push((
+                    chunk,
+                    segment.emotion,
+                    if first { segment.pause } else { 0.0 },
+                    first && segment.throat,
+                ));
+                first = false;
+            }
+            if first && (segment.pause > 0.0 || segment.throat) {
+                pieces.push((
+                    String::new(),
+                    segment.emotion,
+                    segment.pause,
+                    segment.throat,
+                ));
+            }
+        }
+        if pieces.iter().all(|(chunk, ..)| chunk.is_empty()) {
             return Err("nothing to say: the text is empty".into());
         }
-        log::info!("chatterbox: {} chunk(s) to read", chunks.len());
-        let expected: usize = chunks.iter().map(|chunk| expected_tokens(chunk)).sum();
+        log::info!("chatterbox: {} chunk(s) to read", pieces.len());
+        let expected: usize = pieces
+            .iter()
+            .map(|(chunk, ..)| expected_tokens(chunk))
+            .sum();
         let mut written = 0usize;
         let mut samples = Vec::new();
-        for (index, chunk) in chunks.iter().enumerate() {
+        for (index, (chunk, emotion, pause, throat)) in pieces.iter().enumerate() {
             if index > 0 {
                 samples.extend(std::iter::repeat_n(
                     0.0f32,
                     (SAMPLE_RATE as f32 * GAP_SECONDS) as usize,
                 ));
             }
+            if *pause > 0.0 {
+                samples.extend(std::iter::repeat_n(
+                    0.0f32,
+                    (SAMPLE_RATE as f32 * pause) as usize,
+                ));
+            }
+            if *throat {
+                samples.extend(throat_clear(SAMPLE_RATE));
+            }
+            if chunk.is_empty() {
+                continue;
+            }
             log::debug!(
                 "chatterbox: chunk {}/{}: {:?}",
                 index + 1,
-                chunks.len(),
+                pieces.len(),
                 chunk.chars().take(80).collect::<String>()
             );
             let writing = std::time::Instant::now();
-            let tokens = self.write(chunk, &voice, cancel, &mut |count| {
-                progress(((written + count) as f32 / expected.max(1) as f32).min(0.95));
-            })?;
+            let stability = stability.clamp(0.0, 1.0);
+            let temperature = (TEMPERATURE + (emotion.temperature - TEMPERATURE) * strength)
+                * (1.25 - 0.5 * stability);
+            let tokens = self.write(
+                chunk,
+                &voice,
+                temperature,
+                REPETITION_PENALTY + 0.3 * (stability - 0.5),
+                cancel,
+                &mut |count| {
+                    progress(((written + count) as f32 / expected.max(1) as f32).min(0.95));
+                },
+            )?;
             log::info!(
                 "chatterbox: chunk {}/{} wrote {} speech tokens ({:.1}s of speech) in {:.1}s",
                 index + 1,
-                chunks.len(),
+                pieces.len(),
                 tokens.len(),
                 tokens.len() as f32 / TOKENS_PER_SECOND,
                 writing.elapsed().as_secs_f32()
@@ -445,11 +501,11 @@ impl Engine {
             log::info!(
                 "chatterbox: chunk {}/{} decoded to {:.2}s of audio in {:.1}s",
                 index + 1,
-                chunks.len(),
+                pieces.len(),
                 wave.len() as f32 / SAMPLE_RATE as f32,
                 decoding.elapsed().as_secs_f32()
             );
-            samples.extend(wave);
+            samples.extend(shape(&trim_edges(&wave), *emotion, strength, speed));
         }
         log::info!(
             "chatterbox: {:.2}s of audio in {:.1}s",
@@ -504,6 +560,8 @@ impl Engine {
         &self,
         chunk: &str,
         voice: &Voice,
+        temperature: f32,
+        repetition_penalty: f32,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Vec<i64>, ReadError> {
@@ -604,8 +662,8 @@ impl Engine {
             let next = sample_token(
                 last,
                 &generated,
-                REPETITION_PENALTY,
-                TEMPERATURE,
+                repetition_penalty,
+                temperature,
                 TOP_K,
                 TOP_P,
                 &mut rng,
@@ -799,13 +857,198 @@ pub fn norm_loudness(samples: &[f32]) -> (Vec<f32>, f32) {
     )
 }
 
+/// Trims near-silence from both ends of a decoded chunk and fades the
+/// edges, so chunk joins neither click nor carry double pauses.
+fn trim_edges(samples: &[f32]) -> Vec<f32> {
+    let peak = samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+    if peak <= 0.0 {
+        return samples.to_vec();
+    }
+    let threshold = peak * 0.02;
+    let first = samples
+        .iter()
+        .position(|s| s.abs() > threshold)
+        .unwrap_or(0);
+    let last = samples
+        .iter()
+        .rposition(|s| s.abs() > threshold)
+        .unwrap_or(samples.len() - 1);
+    let mut out = samples[first..=last].to_vec();
+    let fade = (SAMPLE_RATE as usize / 200).min(out.len() / 2);
+    for i in 0..fade {
+        let gain = i as f32 / fade.max(1) as f32;
+        out[i] *= gain;
+        let tail = out.len() - 1 - i;
+        out[tail] *= gain;
+    }
+    out
+}
+
+/// Numbers, abbreviations and symbols as words, so the model reads what
+/// was meant: "Dr. Smith paid $2.50 (50% off) at 3pm" and the like.
+/// Native emotion tags pass through untouched.
+fn expand_for_reading(text: &str) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&expand_word(word));
+    }
+    out
+}
+
+fn expand_word(word: &str) -> String {
+    let (lead, core, trail) = {
+        let start = word
+            .find(|c: char| c.is_alphanumeric() || c == '$' || c == '[')
+            .unwrap_or(word.len());
+        let end = word
+            .rfind(|c: char| c.is_alphanumeric() || c == ']' || c == '%')
+            .map_or(start, |i| {
+                i + word[i..].chars().next().map_or(0, char::len_utf8)
+            });
+        (&word[..start], &word[start..end], &word[end..])
+    };
+    if core.starts_with('[') {
+        return word.to_owned();
+    }
+    let lower = core.to_lowercase();
+    let known = match lower.as_str() {
+        "mr" => Some("Mister"),
+        "mrs" => Some("Missus"),
+        "ms" => Some("Miss"),
+        "dr" => Some("Doctor"),
+        "prof" => Some("Professor"),
+        "sr" => Some("Senior"),
+        "jr" => Some("Junior"),
+        "st" => Some("Street"),
+        "ave" => Some("Avenue"),
+        "etc" => Some("etcetera"),
+        "vs" => Some("versus"),
+        "approx" => Some("approximately"),
+        "dept" => Some("department"),
+        "fig" => Some("figure"),
+        "no" => Some("number"),
+        "&" => Some("and"),
+        "@" => Some("at"),
+        "+" => Some("plus"),
+        "=" => Some("equals"),
+        "#" => Some("number"),
+        _ => None,
+    };
+    if let Some(words) = known {
+        return format!("{lead}{words}{trail}");
+    }
+    if let Some(amount) = core.strip_prefix('$')
+        && let Some(words) = number_words(amount)
+    {
+        return format!("{lead}{words} dollars{trail}");
+    }
+    if let Some(amount) = core.strip_suffix('%')
+        && let Some(words) = number_words(amount)
+    {
+        return format!("{lead}{words} percent{trail}");
+    }
+    if let Some(words) = number_words(core) {
+        return format!("{lead}{words}{trail}");
+    }
+    word.to_owned()
+}
+
+/// An integer or decimal as English words; None when it is not a number.
+fn number_words(text: &str) -> Option<String> {
+    let cleaned: String = text.chars().filter(|c| *c != ',').collect();
+    if cleaned.is_empty() || !cleaned.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let (whole, fraction) = match cleaned.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (cleaned.as_str(), None),
+    };
+    let value: u64 = whole.parse().ok()?;
+    let mut words = integer_words(value);
+    if let Some(fraction) = fraction {
+        if fraction.is_empty() || !fraction.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        words.push_str(" point");
+        for digit in fraction.chars() {
+            words.push(' ');
+            words.push_str(ONES[digit as usize - '0' as usize]);
+        }
+    }
+    Some(words)
+}
+
+const ONES: &[&str] = &[
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+const TENS: &[&str] = &[
+    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+];
+
+fn integer_words(value: u64) -> String {
+    if value < 20 {
+        return ONES[value as usize].to_owned();
+    }
+    if value < 100 {
+        let rest = value % 10;
+        return if rest == 0 {
+            TENS[(value / 10) as usize].to_owned()
+        } else {
+            format!("{} {}", TENS[(value / 10) as usize], ONES[rest as usize])
+        };
+    }
+    for (scale, name) in [
+        (1_000_000_000, "billion"),
+        (1_000_000, "million"),
+        (1_000, "thousand"),
+        (100, "hundred"),
+    ] {
+        if value >= scale {
+            let rest = value % scale;
+            return if rest == 0 {
+                format!("{} {name}", integer_words(value / scale))
+            } else {
+                format!(
+                    "{} {name} {}",
+                    integer_words(value / scale),
+                    integer_words(rest)
+                )
+            };
+        }
+    }
+    ONES[0].to_owned()
+}
+
 /// The text as the model saw its training data, ported from Resemble's
 /// `punc_norm`: a capital to start, one space between words, the
 /// punctuation a keyboard has in place of the kind a word processor
 /// makes, and something to end on - a full stop when there is nothing
 /// else, which is what tells the model the sentence is over.
 pub fn punc_norm(text: &str) -> String {
-    let mut text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let expanded = expand_for_reading(text);
+    let mut text = expanded.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
         return text;
     }

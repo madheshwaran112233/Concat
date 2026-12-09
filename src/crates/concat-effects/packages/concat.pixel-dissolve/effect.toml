@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.pixel-dissolve"
+name = "Pixel Dissolve"
+kind = "transition"
+category = "Dissolve"
+order = 21
+intensity = "amount"
+description = "The frame breaks into pixels that turn over to the next shot in a scattered order."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

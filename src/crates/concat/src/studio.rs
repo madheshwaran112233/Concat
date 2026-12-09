@@ -85,12 +85,14 @@ mod monitor;
 mod placing;
 mod project_files;
 mod publish;
+mod scenes;
 mod speech;
 #[cfg(test)]
 mod speed_curve_tests;
 mod stage;
 mod text;
 mod toast;
+mod user_media;
 pub use toast::ToastState;
 mod vision;
 mod voice;
@@ -776,6 +778,9 @@ pub struct Models {
     /// which are switches under Basic > Treatments and not cards.
     pub catalogue_audio_library: Rc<VecModel<CatalogueEntryData>>,
     pub catalogue_transitions: Rc<VecModel<CatalogueEntryData>>,
+    /// The User Media page's cards and its category counts.
+    pub user_media: Rc<VecModel<CatalogueEntryData>>,
+    pub user_media_counts: Rc<VecModel<i32>>,
     pub effect_groups: Rc<VecModel<SharedString>>,
     pub filter_groups: Rc<VecModel<SharedString>>,
     pub audio_groups: Rc<VecModel<SharedString>>,
@@ -889,6 +894,8 @@ impl Models {
             catalogue_audio: Rc::new(VecModel::default()),
             catalogue_audio_library: Rc::new(VecModel::default()),
             catalogue_transitions: Rc::new(VecModel::default()),
+            user_media: Rc::new(VecModel::default()),
+            user_media_counts: Rc::new(VecModel::default()),
             effect_groups: Rc::new(VecModel::default()),
             filter_groups: Rc::new(VecModel::default()),
             audio_groups: Rc::new(VecModel::default()),
@@ -1304,6 +1311,16 @@ pub struct Studio {
     /// Every speaker the voice engine offers, in its own order.
     /// The looks the Text page offers; see `presets`.
     pub text_presets: Vec<TextPreset>,
+    /// The user's saved clip presets, for the User Media page; see
+    /// `clip_presets`.
+    pub clip_presets: Vec<crate::clip_presets::ClipPreset>,
+    /// The User Media page's category: 0 All, then Effects,
+    /// Transitions and the three preset kinds.
+    pub user_media_category: i32,
+    /// What the User Media cards were last built from: the catalogue,
+    /// the category and the presets' count and names hashed, so a
+    /// publish that changes none of them leaves the cards alone.
+    pub user_media_stamp: std::cell::RefCell<Option<(usize, i32, u64)>>,
     /// The fonts in the app's own folder - imported from the Text
     /// inspector, or brought by a preset - as (family, file), read once at
     /// start and added to as files come in. Offered to every title; a
@@ -1666,6 +1683,14 @@ fn shelves(
             description: description.into(),
             favourite: starred,
             art,
+            kind: match package.kind() {
+                PackageKind::Effect => "effect",
+                PackageKind::Filter => "filter",
+                PackageKind::Audio => "audio",
+                PackageKind::Transition => "transition",
+                PackageKind::Generator => "generator",
+            }
+            .into(),
         });
     }
     (
@@ -2022,6 +2047,8 @@ fn command_kind(command: &Command) -> &'static str {
         Command::FrameClip { .. } => "Fill frame",
         Command::DetachAudio { .. } => "Detach audio",
         Command::ReattachAudio { .. } => "Reattach audio",
+        Command::MakeCompoundClip { .. } => "Make compound clip",
+        Command::BreakCompoundClip { .. } => "Break apart compound clip",
         Command::AddTrack { .. } => "Add track",
         Command::RemoveTrack { .. } => "Delete track",
         Command::SetTrackFlag {
@@ -2510,6 +2537,26 @@ fn chain_choices(chain: &[&Effect]) -> Vec<ChainChoiceData> {
         else {
             continue;
         };
+        if package.kind() == PackageKind::Transition
+            && package.manifest.param("direction").is_none()
+        {
+            let value = doc_view::param_or(entry, concat_effects::catalogue::TRANSITION_TURN, 0.0);
+            choices.push(ChainChoiceData {
+                entry: index as i32,
+                key: concat_effects::catalogue::TRANSITION_TURN.into(),
+                label: t("clipInspector.transitionDirection").into(),
+                options: ModelRc::new(VecModel::from(vec![
+                    SharedString::from(t("clipInspector.turnNormal")),
+                    SharedString::from(t("clipInspector.turnFlipHorizontal")),
+                    SharedString::from(t("clipInspector.turnFlipVertical")),
+                    SharedString::from(t("clipInspector.turnRotate180")),
+                    SharedString::from(t("clipInspector.turnTranspose")),
+                    SharedString::from(t("clipInspector.turnAntiTranspose")),
+                ])),
+                values: ModelRc::new(VecModel::from(vec![0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0])),
+                current: value.round().clamp(0.0, 5.0) as i32,
+            });
+        }
         for param in &package.manifest.params {
             if param.kind != ParamType::Enum || param.values.is_empty() {
                 continue;
@@ -2578,9 +2625,13 @@ fn chain_rows(chain: &[&Effect]) -> (Vec<AppliedEntryData>, Vec<AppliedParamData
         if package.id() == ADJUST_ID {
             continue;
         }
-        // Every filter has an intensity whether or not it says so: the one
-        // slider a look is expected to have. First, above the look's own.
-        if package.kind() == PackageKind::Filter {
+        // Every filter, effect and generator has an intensity whether or
+        // not it says so: the one slider a look is expected to have.
+        // First, above the package's own knobs.
+        if matches!(
+            package.kind(),
+            PackageKind::Filter | PackageKind::Effect | PackageKind::Generator
+        ) {
             knobs.push(AppliedParamData {
                 entry: index as i32,
                 key: concat_effects::catalogue::INTENSITY.into(),
@@ -2594,6 +2645,27 @@ fn chain_rows(chain: &[&Effect]) -> (Vec<AppliedEntryData>, Vec<AppliedParamData
                 value: doc_view::param_or(entry, concat_effects::catalogue::INTENSITY, 100.0)
                     as f32,
                 fmt: ParamFormat::Percent,
+                keyable: false,
+                keyed: false,
+                here: false,
+                prev: false,
+                next: false,
+            });
+        }
+        if package.kind() == PackageKind::Transition {
+            knobs.push(AppliedParamData {
+                entry: index as i32,
+                key: concat_effects::catalogue::TRANSITION_SPEED.into(),
+                label: t("clipInspector.transitionSpeed").into(),
+                group: "".into(),
+                unit: "x".into(),
+                min: 0.25,
+                max: 3.0,
+                step: 0.05,
+                default_value: 1.0,
+                value: doc_view::param_or(entry, concat_effects::catalogue::TRANSITION_SPEED, 1.0)
+                    as f32,
+                fmt: ParamFormat::Rate,
                 keyable: false,
                 keyed: false,
                 here: false,
@@ -2957,6 +3029,7 @@ impl Studio {
         let languages = i18n::languages(&host.dirs);
         let recents = projects::recents(&host.dirs.config);
         let text_presets = presets::all(&host.dirs);
+        let clip_presets = crate::clip_presets::load_all(&host.dirs);
         let saved_templates = templates::list(&host.dirs.config);
         let mut studio = Self {
             prefs,
@@ -3056,6 +3129,9 @@ impl Studio {
             meters: crate::meters::MeterFeed::default(),
             voiceover: crate::panes::voiceover::VoiceoverPane::default(),
             text_presets,
+            clip_presets,
+            user_media_category: 0,
+            user_media_stamp: std::cell::RefCell::new(None),
             installed_fonts: presets::installed_fonts(&host.dirs),
             system_fonts: Vec::new(),
             fonts_published: std::cell::Cell::new(None),

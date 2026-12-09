@@ -56,6 +56,28 @@ impl Studio {
                 .collect(),
         );
         editor.set_templates(ModelRc::from(Rc::clone(&models.templates)));
+        // The User Media page's cards, rebuilt only when the catalogue,
+        // the category or the saved presets change.
+        {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            for preset in &self.clip_presets {
+                preset.id.hash(&mut hasher);
+                preset.name.hash(&mut hasher);
+            }
+            let stamp = (
+                Catalogue::builtin() as *const Catalogue as usize,
+                self.user_media_category,
+                hasher.finish(),
+            );
+            if self.user_media_stamp.borrow().as_ref() != Some(&stamp) {
+                *self.user_media_stamp.borrow_mut() = Some(stamp);
+                let (counts, entries) = self.user_media_entries();
+                sync(&models.user_media_counts, counts);
+                sync(&models.user_media, entries);
+            }
+            editor.set_user_category(self.user_media_category);
+        }
         editor.set_keys_undo(hint("undo").into());
         editor.set_keys_redo(hint("redo").into());
         editor.set_keys_split(hint("split").into());

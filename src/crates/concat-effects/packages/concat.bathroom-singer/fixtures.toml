@@ -1,0 +1,13 @@
+[[case]]
+name = "default"
+chain = "highpass=f=90,equalizer=f=3400:t=q:w=0.9:g=2.5,aecho=0.8:0.9:90|170|260:0.323|0.224|0.125,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "minimum"
+at = "min"
+chain = "highpass=f=90,equalizer=f=3400:t=q:w=0.9:g=2.5,aecho=0.8:0.9:90|170|260:0.180|0.120|0.060,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "maximum"
+at = "max"
+chain = "highpass=f=90,equalizer=f=3400:t=q:w=0.9:g=2.5,aecho=0.8:0.9:90|170|260:0.400|0.280|0.160,alimiter=limit=0.94:attack=5:release=60"

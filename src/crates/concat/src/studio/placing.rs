@@ -699,6 +699,32 @@ impl Studio {
         });
     }
 
+    /// Every knob of the selected transition back to its default,
+    /// speed and turn included; the duration stays.
+    pub fn reset_transition(&mut self) {
+        let Some(item) = self.transition_target().and_then(|id| doc_view::parse(&id)) else {
+            return;
+        };
+        let Some(existing) = self
+            .transition_target()
+            .and_then(|id| self.clip(&id).and_then(|clip| clip.cut_in.clone()))
+        else {
+            return;
+        };
+        let mut effect = existing.effect.clone();
+        effect.params.clear();
+        self.apply(Command::UpdateClip {
+            item,
+            patch: ItemPatch {
+                cut_in: Some(Some(CutIn {
+                    effect,
+                    len: existing.len,
+                })),
+                ..ItemPatch::default()
+            },
+        });
+    }
+
     /// Sets the selected clip's transition to `seconds`, clamped to what
     /// the cut can actually support - the same ceiling `apply_transition`
     /// enforces, kept here so a drag on the timeline can never ask for more
@@ -723,17 +749,24 @@ impl Studio {
         let Some(existing) = self.clip(&clip_id).and_then(|clip| clip.cut_in.clone()) else {
             return;
         };
-        let Some(param) = Catalogue::builtin()
-            .get(&existing.effect.package)
-            .and_then(|package| package.manifest.param(key).cloned())
-        else {
+        // The reserved speed/turn keys every transition answers to, or a
+        // knob its package declares; anything else is refused.
+        let range = match key {
+            concat_effects::catalogue::TRANSITION_SPEED => Some((0.25, 3.0)),
+            concat_effects::catalogue::TRANSITION_TURN => Some((0.0, 5.0)),
+            _ => Catalogue::builtin()
+                .get(&existing.effect.package)
+                .and_then(|package| package.manifest.param(key).cloned())
+                .map(|param| (param.min, param.max)),
+        };
+        let Some((min, max)) = range else {
             return;
         };
         if !value.is_finite() {
             return;
         }
         let mut effect = existing.effect.clone();
-        doc_view::set_param(&mut effect, key, value.clamp(param.min, param.max));
+        doc_view::set_param(&mut effect, key, value.clamp(min, max));
         // One undo step a drag, not one a tick of it.
         self.apply_within(
             &format!("transition-knob:{clip_id}:{key}"),

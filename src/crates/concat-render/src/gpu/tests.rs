@@ -389,6 +389,7 @@ fn a_treatment_treats_the_stack_beneath_its_track_only() {
             track: 1,
             effects: vec![package("concat.invert", INVERT, "", &[], 1.0)],
             strength,
+            masks: Default::default(),
             start: 0.0,
         }],
         ..plan(8, 8, vec![ground.clone(), blue.clone()])
@@ -1107,6 +1108,7 @@ fn an_effect_layer_times_its_effects_from_its_own_start() {
             track: 1,
             effects: vec![package("test.layertime", body, "", &[], 1.0)],
             strength: 1.0,
+            masks: Default::default(),
             start: 2.0,
         }],
         ..plan(4, 4, vec![ground])

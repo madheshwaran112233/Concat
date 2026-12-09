@@ -1,0 +1,26 @@
+[effect]
+id = "concat.ghost"
+name = "Ghost"
+kind = "audio"
+category = "Voice"
+order = 27
+intensity = "amount"
+aliases = ["ghost", "horror", "haunted"]
+description = "Hollow, haunted and drifting, with a long cold echo."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+  "shift = -1 - 2 * strength",
+  "ratio = pow(2, shift / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=120,lowpass=f=5200,vibrato=f=4.2:d={fixed(0.1 + 0.25 * strength, 3)},equalizer=f=900:t=q:w=1.6:g=3,aecho=0.8:0.88:280|460:{fixed(0.14 + 0.2 * strength, 3)}|{fixed(0.07 + 0.12 * strength, 3)},alimiter=limit=0.94:attack=5:release=60"

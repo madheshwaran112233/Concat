@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.frame-overlay"
+name = "Frame"
+kind = "effect"
+category = "Overlays"
+order = 40
+intensity = "amount"
+description = "A clean frame border drawn inside the picture edges."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

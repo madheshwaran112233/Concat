@@ -1,0 +1,24 @@
+[effect]
+id = "concat.auto-tuner"
+name = "Auto Tuner"
+kind = "audio"
+category = "Voice"
+order = 22
+intensity = "amount"
+aliases = ["autotune", "tuned"]
+description = "A robotic, tuned-sounding voice character. It does not correct pitch to a key."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+]
+chain = "aphaser=type=t:speed={fixed(0.6 + 1.4 * strength, 2)}:decay=0.55,flanger=delay=1:depth=3:speed={fixed(0.4 + 0.8 * strength, 2)},vibrato=f=6:d={fixed(0.05 + 0.12 * strength, 3)},equalizer=f=1100:t=q:w=2.0:g=3,equalizer=f=2400:t=q:w=2.0:g=2.5,alimiter=limit=0.94:attack=5:release=60"

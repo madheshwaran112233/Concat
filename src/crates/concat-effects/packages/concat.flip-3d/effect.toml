@@ -1,0 +1,24 @@
+format = 2
+
+[effect]
+id = "concat.flip-3d"
+name = "Flip"
+kind = "transition"
+category = "3D"
+order = 20
+description = "The frame flips over like a card, the next shot on its back."
+
+[[param]]
+key = "direction"
+label = "Direction"
+type = "enum"
+values = [0, 1]
+labels = ["Horizontal", "Vertical"]
+min = 0
+max = 1
+step = 1
+default = 0
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

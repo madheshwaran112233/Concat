@@ -1,0 +1,13 @@
+[[case]]
+name = "default"
+chain = "vibrato=f=3.24:d=0.625,lowpass=f=3770,equalizer=f=300:t=q:w=1.0:g=2,aecho=0.8:0.82:70:0.092,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "minimum"
+at = "min"
+chain = "vibrato=f=2.20:d=0.300,lowpass=f=5200,equalizer=f=300:t=q:w=1.0:g=2,aecho=0.8:0.82:70:0.040,alimiter=limit=0.94:attack=5:release=60"
+
+[[case]]
+name = "maximum"
+at = "max"
+chain = "vibrato=f=3.80:d=0.800,lowpass=f=3000,equalizer=f=300:t=q:w=1.0:g=2,aecho=0.8:0.82:70:0.120,alimiter=limit=0.94:attack=5:release=60"

@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.wedding-bokeh"
+name = "Wedding Bokeh"
+kind = "transition"
+category = "Wedding & Love"
+order = 40
+intensity = "amount"
+description = "Soft golden bokeh drifts over a gentle dissolve."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

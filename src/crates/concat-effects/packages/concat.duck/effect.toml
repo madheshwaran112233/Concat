@@ -1,0 +1,26 @@
+[effect]
+id = "concat.duck"
+name = "Duck"
+kind = "audio"
+category = "Voice"
+order = 37
+intensity = "amount"
+aliases = ["duck", "quack"]
+description = "Nasal, honking and quacky around the middle."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+let = [
+  "strength = clamp(amount, 0, 100) / 100",
+  "shift = 2.5 + 2.5 * strength",
+  "ratio = pow(2, shift / 12)",
+]
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=300,lowpass=f=4200,equalizer=f=1100:t=q:w=2.2:g={fixed(4 + 4 * strength, 2)},equalizer=f=2200:t=q:w=2.0:g={fixed(2 + 3 * strength, 2)},alimiter=limit=0.94:attack=5:release=60"

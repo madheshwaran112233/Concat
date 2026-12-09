@@ -1,0 +1,24 @@
+# Centre-pixel probes at the default and both slider bounds.
+
+[[probe]]
+name = "default"
+input = [0.25, 0.25, 0.25, 1]
+to = [0.05, 0.15, 0.4, 1]
+progress = 0
+expect = [0.25, 0.25, 0.25, 1]
+
+[[probe]]
+name = "min"
+at = "min"
+input = [0.25, 0.25, 0.25, 1]
+to = [0.05, 0.15, 0.4, 1]
+progress = 0
+expect = [0.25, 0.25, 0.25, 1]
+
+[[probe]]
+name = "max"
+at = "max"
+input = [0.25, 0.25, 0.25, 1]
+to = [0.05, 0.15, 0.4, 1]
+progress = 0
+expect = [0.25, 0.25, 0.25, 1]

@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.neon-glow"
+name = "Neon Glow"
+kind = "effect"
+category = "Light"
+order = 33
+intensity = "amount"
+description = "Edges lit up in neon colour over a darkened picture."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

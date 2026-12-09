@@ -1,0 +1,13 @@
+format = 2
+
+[effect]
+id = "concat.squeeze"
+name = "Squeeze"
+kind = "transition"
+category = "Zoom"
+order = 26
+description = "The shot squeezes to a line and the next opens out of it."
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

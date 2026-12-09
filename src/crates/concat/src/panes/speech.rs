@@ -165,6 +165,13 @@ pub enum SpeechMsg {
     LanguageChanged(i32),
     /// The rate, `0.5..=2`.
     SpeedChanged(f32),
+    /// Emotion tag strength, `0..=1.5`.
+    EmotionStrengthChanged(f32),
+    /// Row in the whole-generation emotion list
+    /// (`concat_speech::emotion::GLOBAL_EMOTIONS`); 0 is Neutral.
+    EmotionChanged(i32),
+    StabilityChanged(f32),
+    SimilarityChanged(f32),
     /// Seconds into the sample the voice is taken from.
     ReferenceStartChanged(f32),
     /// Read in a sample from the bin rather than a named voice.
@@ -227,6 +234,12 @@ pub struct SpeechPane {
     pub language: Option<String>,
     /// The rate, `0.5..=2`; the phone's voice.
     pub speed: f32,
+    /// Emotion tag strength for the studio voice.
+    pub emotion_strength: f32,
+    /// Whole-generation emotion: row of GLOBAL_EMOTIONS, 0 Neutral.
+    pub emotion: usize,
+    pub stability: f32,
+    pub similarity: f32,
     /// Reading in a sample from the bin rather than a named voice;
     /// Chatterbox, which reads in a recording.
     pub use_sample: bool,
@@ -342,6 +355,9 @@ impl SpeechPane {
                     model,
                     family,
                     speed: 1.0,
+                    emotion_strength: 1.0,
+                    stability: 0.5,
+                    similarity: 0.7,
                     use_sample: false,
                     sample: 0,
                     reference_start: 0.0,
@@ -530,6 +546,31 @@ impl SpeechPane {
                     1.0
                 }
             }
+            SpeechMsg::EmotionStrengthChanged(value) => {
+                self.emotion_strength = if value.is_finite() {
+                    value.clamp(0.0, 1.5)
+                } else {
+                    1.0
+                }
+            }
+            SpeechMsg::EmotionChanged(index) => {
+                self.emotion =
+                    (index.max(0) as usize).min(concat_speech::emotion::GLOBAL_EMOTIONS.len() - 1)
+            }
+            SpeechMsg::StabilityChanged(value) => {
+                self.stability = if value.is_finite() {
+                    value.clamp(0.0, 1.0)
+                } else {
+                    0.5
+                }
+            }
+            SpeechMsg::SimilarityChanged(value) => {
+                self.similarity = if value.is_finite() {
+                    value.clamp(0.0, 1.0)
+                } else {
+                    0.7
+                }
+            }
             SpeechMsg::ReferenceStartChanged(seconds) => {
                 self.reference_start = if seconds.is_finite() {
                     f64::from(seconds.max(0.0))
@@ -715,6 +756,14 @@ impl SpeechPane {
             reference,
             text,
             speed: self.rate(),
+            emotion_strength: self.emotion_strength,
+            emotion: concat_speech::emotion::GLOBAL_EMOTIONS
+                .get(self.emotion)
+                .copied()
+                .unwrap_or("")
+                .to_owned(),
+            stability: self.stability,
+            similarity: self.similarity,
             project,
         };
         let dirs = studio.host.dirs.clone();
@@ -793,11 +842,7 @@ impl SpeechPane {
     /// The rate the request carries: the slider's, or 1 for a model that
     /// reads at its own.
     fn rate(&self) -> f32 {
-        if self.reads_at_a_pace() {
-            self.speed
-        } else {
-            1.0
-        }
+        self.speed
     }
 
     /// The id under which the chosen model reads in a recording of the
@@ -1100,6 +1145,10 @@ impl SpeechPane {
                 Family::Chatterbox => 2,
             },
             speed: self.speed,
+            emotion_strength: self.emotion_strength,
+            emotion: self.emotion as i32,
+            stability: self.stability,
+            similarity: self.similarity,
             samples_offered: self.sample_voice().is_some(),
             use_sample: self.use_sample,
             sample: self.sample as i32,

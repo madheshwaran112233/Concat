@@ -1207,8 +1207,12 @@ export component ShelfGrid inherits Rectangle {
     /// Names the page for the timeline: "filter" makes every card here a drag
     /// source that leaves a layer clip, and empty leaves the page click-only.
     in property <string> payload-kind;
+    /// A shelf of mixed kinds - the User Media page - where each entry
+    /// says what it is and the card's payload, mark and audition follow
+    /// the entry rather than the page.
+    in property <bool> payload-from-entry;
 
-    callback applied(id: string, label: string);
+    callback applied(id: string, label: string, kind: string);
     /// See CatalogueCard: a shelf whose cards show before they add.
     in property <bool> auditions;
     in property <string> auditioning;
@@ -1240,16 +1244,32 @@ export component ShelfGrid inherits Rectangle {
             label: entry.name,
             enabled: true,
             art: entry.art,
-            glyph: root.glyph,
+            glyph: !root.payload-from-entry ? root.glyph
+                : entry.kind == "transition" ? Glyph.transition
+                : entry.kind == "audio" ? Glyph.waveform
+                : entry.kind == "clip-preset" ? Glyph.slot
+                : entry.kind == "effect-preset" || entry.kind == "effect-sound-preset"
+                    ? Glyph.tag
+                : Glyph.sparkle,
         };
         compact: root.compact;
-        payload: root.payload-kind == "" ? ""
+        payload: root.payload-from-entry
+            ? (entry.kind == "transition" ? "transition:\{entry.id}:\{entry.name}"
+                : entry.kind == "audio" ? "audio-filter:\{entry.id}:\{entry.name}"
+                : entry.kind == "effect" || entry.kind == "filter"
+                    || entry.kind == "generator"
+                    ? "filter:\{entry.id}:\{entry.name}"
+                : "")
+            : root.payload-kind == "" ? ""
             : "\{root.payload-kind}:\{entry.id}:\{entry.name}";
-        auditions: root.auditions;
-        auditioning: root.auditions && root.auditioning == entry.id;
+        auditions: root.payload-from-entry
+            ? entry.kind == "effect" || entry.kind == "filter"
+                || entry.kind == "generator"
+            : root.auditions;
+        auditioning: root.auditioning == entry.id;
 
         auditioned => { root.auditioned(entry.id); }
-        applied => { root.applied(entry.id, entry.name); }
+        applied => { root.applied(entry.id, entry.name, entry.kind); }
     }
 }
 
@@ -1682,6 +1702,13 @@ export component MediaPane inherits Rectangle {
     in property <image> adjustment-art;
     /// Effects and Filters pages: read the user's effects folder again.
     callback reload-packages();
+    /// The User Media page's cards, already narrowed to its category,
+    /// and the count in each category, All first.
+    in property <[CatalogueEntryData]> user-media;
+    in property <[int]> user-media-counts;
+    in property <int> user-category;
+    callback user-category-changed(index: int);
+    callback apply-user-media(kind: string, id: string, label: string);
 
     /// The corner button: show something else in this pane's seat.
     callback pane-picked(kind: PaneKind);
@@ -1720,6 +1747,7 @@ export component MediaPane inherits Rectangle {
     /// 0 = Adjustment layer, 1 = LUTs
     property <int> adjustments-category;
     property <bool> templates-open: true;
+    property <bool> user-open: true;
     /// The Effects page shows the sound's shelves rather than the
     /// picture's: whichever heading's row was picked last.
     property <bool> audio-shelf;
@@ -1830,6 +1858,12 @@ export component MediaPane inherits Rectangle {
                         }
                         // Beside Media: the page
                         // number is the last one handed out, not the place.
+                        LibraryTab {
+                            glyph: Glyph.folder;
+                            label: I18n.t("mediaPane.userMedia");
+                            current: root.tab == 10;
+                            clicked => { root.tab = 10; }
+                        }
                         LibraryTab {
                             glyph: Glyph.music;
                             label: I18n.t("common.audio");
@@ -2292,6 +2326,72 @@ export component MediaPane inherits Rectangle {
                         }
                     }
 
+                    if root.tab == 10: VerticalLayout {
+                        spacing: 1px;
+                        CategoryHeading {
+                            height: 26px;
+                            title: I18n.t("mediaPane.userMedia");
+                            open: root.user-open;
+                            toggled => { root.user-open = !root.user-open; }
+                        }
+                        if root.user-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("common.all");
+                            count: root.user-media-counts.length > 0
+                                ? root.user-media-counts[0] : -1;
+                            current: root.user-category == 0;
+                            clicked => { root.user-category-changed(0); }
+                        }
+                        if root.user-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("common.effects");
+                            count: root.user-media-counts.length > 1
+                                ? root.user-media-counts[1] : -1;
+                            current: root.user-category == 1;
+                            clicked => { root.user-category-changed(1); }
+                        }
+                        if root.user-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("mediaPane.transitions");
+                            count: root.user-media-counts.length > 2
+                                ? root.user-media-counts[2] : -1;
+                            current: root.user-category == 2;
+                            clicked => { root.user-category-changed(2); }
+                        }
+                        if root.user-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("mediaPane.effectPresets");
+                            count: root.user-media-counts.length > 3
+                                ? root.user-media-counts[3] : -1;
+                            current: root.user-category == 3;
+                            clicked => { root.user-category-changed(3); }
+                        }
+                        if root.user-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("mediaPane.effectsSoundPresets");
+                            count: root.user-media-counts.length > 4
+                                ? root.user-media-counts[4] : -1;
+                            current: root.user-category == 4;
+                            clicked => { root.user-category-changed(4); }
+                        }
+                        if root.user-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("mediaPane.clipPresets");
+                            count: root.user-media-counts.length > 5
+                                ? root.user-media-counts[5] : -1;
+                            current: root.user-category == 5;
+                            clicked => { root.user-category-changed(5); }
+                        }
+                        if root.user-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("mediaPane.voiceEffects");
+                            count: root.user-media-counts.length > 6
+                                ? root.user-media-counts[6] : -1;
+                            current: root.user-category == 6;
+                            clicked => { root.user-category-changed(6); }
+                        }
+                    }
+
                     if root.tab == 6: VerticalLayout {
                         spacing: 1px;
                         CategoryHeading {
@@ -2566,7 +2666,7 @@ export component MediaPane inherits Rectangle {
                         // cut, or at the playhead. No audition overlay.
                         payload-kind: "transition";
                         auditions: false;
-                        applied(id, label) => { root.apply-transition(id); }
+                        applied(id, label, kind) => { root.apply-transition(id); }
                     }
                 }
 
@@ -2609,7 +2709,7 @@ export component MediaPane inherits Rectangle {
                         // long as it runs. A click still puts it on the
                         // selected clip.
                         payload-kind: root.audio-shelf ? "audio-filter" : "filter";
-                        applied(id, label) => {
+                        applied(id, label, kind) => {
                             if (root.audio-shelf) {
                                 root.apply-audio(id);
                             } else {
@@ -2641,7 +2741,7 @@ export component MediaPane inherits Rectangle {
                         auditions: true;
                         auditioning: root.audition;
                         auditioned(id) => { root.audition-filter(id); }
-                        applied(id, label) => { root.apply-filter(id, label); }
+                        applied(id, label, kind) => { root.apply-filter(id, label); }
                     }
                 }
 
@@ -2687,7 +2787,7 @@ export component MediaPane inherits Rectangle {
                         glyph: Glyph.sun;
                         payload-kind: "filter";
                         auditions: false;
-                        applied(id, label) => { root.apply-lut(id, label); }
+                        applied(id, label, kind) => { root.apply-lut(id, label); }
                     }
                 }
 
@@ -2695,6 +2795,28 @@ export component MediaPane inherits Rectangle {
                     && root.catalogue-luts.length == 0: Empty {
                     glyph: Glyph.sun;
                     text: I18n.t("mediaPane.noLutsYet");
+                }
+
+                // User Media: the user's own packages and saved presets.
+                // A package card behaves as it does on its own page; a
+                // preset card lays over the selection or inserts at the
+                // playhead, as its kind says.
+                if root.tab == 10 && root.user-media.length > 0: VerticalLayout {
+                    padding: 8px;
+
+                    ShelfGrid {
+                        entries: root.user-media;
+                        payload-from-entry: true;
+                        auditioning: root.audition;
+                        auditioned(id) => { root.audition-filter(id); }
+                        applied(id, label, kind) => {
+                            root.apply-user-media(kind, id, label);
+                        }
+                    }
+                }
+                if root.tab == 10 && root.user-media.length == 0: Empty {
+                    glyph: Glyph.folder;
+                    text: I18n.t("mediaPane.noUserMediaYet");
                 }
 
                 // Templates: save a project or start a new one from a saved template.

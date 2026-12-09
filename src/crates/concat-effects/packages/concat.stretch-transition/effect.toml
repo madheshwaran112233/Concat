@@ -1,0 +1,13 @@
+format = 2
+
+[effect]
+id = "concat.stretch-transition"
+name = "Stretch"
+kind = "transition"
+category = "Zoom"
+order = 25
+description = "The shot stretches sideways off the frame as the next stretches in."
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

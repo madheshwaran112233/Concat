@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.radial-blur"
+name = "Radial Blur"
+kind = "effect"
+category = "Blur"
+order = 30
+intensity = "amount"
+description = "Blur streaking out from the centre, faster at the edges."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

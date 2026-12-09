@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.shockwave"
+name = "Shockwave"
+kind = "transition"
+category = "Ripple"
+order = 21
+intensity = "amount"
+description = "A ring of distortion bursts from the centre into the next shot."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

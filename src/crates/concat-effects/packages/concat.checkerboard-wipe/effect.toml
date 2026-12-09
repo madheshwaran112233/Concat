@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.checkerboard-wipe"
+name = "Checkerboard"
+kind = "transition"
+category = "Wipe"
+order = 23
+intensity = "amount"
+description = "Squares of a checkerboard flip over to the next shot in turn."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

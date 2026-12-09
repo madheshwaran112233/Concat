@@ -1,0 +1,23 @@
+format = 2
+
+[effect]
+id = "concat.vhs-transition"
+name = "VHS"
+kind = "transition"
+category = "Glitch"
+order = 23
+intensity = "amount"
+description = "Tracking lines and colour bleed roll the shot into the next."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

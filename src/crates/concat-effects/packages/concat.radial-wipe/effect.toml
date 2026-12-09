@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.radial-wipe"
+name = "Radial Wipe"
+kind = "transition"
+category = "Wipe"
+order = 21
+description = "A wedge sweeps round the centre like a clock hand, uncovering the next shot."
+
+[[param]]
+key = "softness"
+label = "Softness"
+min = 0
+max = 100
+step = 1
+default = 20
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"

@@ -1,0 +1,22 @@
+format = 2
+
+[effect]
+id = "concat.bulge"
+name = "Bulge"
+kind = "effect"
+category = "Distort"
+order = 31
+intensity = "amount"
+description = "The middle of the picture bulges out towards the viewer."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+step = 1
+default = 50
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
