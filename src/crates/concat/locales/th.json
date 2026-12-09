@@ -1092,7 +1092,6 @@
   "studio.stabilize": "กันสั่น: {0}",
   "studio.stabilizeSkipped": "Concat ปิดไปขณะวัดการสั่นของคลิป จึงข้ามการกันสั่นของคลิปนั้นและเปิดโปรเจกต์ ปิดแล้วเปิดกันสั่นอีกครั้งเพื่อลองใหม่",
   "studio.stereo": "สเตอริโอ",
-  "studio.stillHasNoSound": "ภาพนิ่งไม่มีเสียงให้ใส่ฟิลเตอร์",
   "studio.templateNoLongerAvailable": "เทมเพลตนี้ใช้ไม่ได้แล้ว",
   "studio.templateSlotWrongKind": "ไฟล์ที่เลือกไม่ใช่ชนิดที่เหมาะกับช่อง “{0}”",
   "studio.textToSpeech": "แปลงข้อความเป็นเสียงพูด…",

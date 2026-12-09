@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Sabitle: {0}",
   "studio.stabilizeSkipped": "Concat bir klibin titremesini ölçerken kapandı, bu yüzden klibin sabitlemesi atlanıyor ve proje açılıyor. Yeniden denemek için Sabitle'yi kapatıp yeniden açın.",
   "studio.stereo": "stereo",
-  "studio.stillHasNoSound": "Durağan görüntüde filtrelenecek ses yok",
   "studio.templateNoLongerAvailable": "Bu şablon artık kullanılamıyor.",
   "studio.templateSlotWrongKind": "Seçilen dosya “{0}” yuvası için doğru türde değil.",
   "studio.textToSpeech": "Metinden konuşma…",
