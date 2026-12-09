@@ -174,6 +174,9 @@ component Clip inherits Rectangle {
     /// A press and release that never travelled, on the body rather than
     /// an edge: a click, at this x in the clip. The playhead goes there.
     callback clicked(x: length);
+    /// A double-click on the body, not an edge: a compound clip opens
+    /// its inside from this; other clips ignore it.
+    callback double-clicked();
     callback context-requested();
     /// The pointer over this clip, at this x in it, and then not. For the
     /// preview axis: a hover belongs to the surface under the pointer, and
@@ -611,6 +614,11 @@ component Clip inherits Rectangle {
         }
         changed has-hover => {
             if (!self.has-hover) { root.hover-ended(); }
+        }
+        double-clicked => {
+            if (root.tool == TimelineTool.select && !self.on-edge) {
+                root.double-clicked();
+            }
         }
 
         pointer-event(event) => {
@@ -1306,6 +1314,8 @@ export component Lanes inherits Rectangle {
         }
     }
     callback clip-pressed(id: string, additive: bool, edge: int);
+    /// A clip double-clicked: a compound clip opens its inside.
+    callback clip-double-clicked(id: string);
     /// The split tool pressed a clip: cut it at `seconds` on the timeline.
     callback clip-split(id: string, seconds: float);
     /// A clip's volume line dragged to `gain`.
@@ -1676,6 +1686,7 @@ export component Lanes inherits Rectangle {
                     root.scrubbed(Math.max(0, root.seconds-at(self.x + x)));
                 }
             }
+            double-clicked => { root.clip-double-clicked(entry.id); }
             hovered(x) => { root.hover-at(self.x + x); }
             hover-ended => { root.hover-off(); }
             context-requested => {

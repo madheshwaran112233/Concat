@@ -293,6 +293,7 @@ export component ConfigPane inherits Rectangle {
     callback transition-reset();
     callback transition-duration-set(seconds: float);
     callback transition-param-set(key: string, value: float);
+    callback transition-save-preset();
 
 
     // The tab strip follows the selection, and stays short: three tabs at
@@ -366,6 +367,7 @@ export component ConfigPane inherits Rectangle {
         return root.selected.batch-volume ? [I18n.t("common.audio")]
         : root.is-text ? (root.has-chain ? [I18n.t("common.text"), I18n.t("common.effects")]
             : [I18n.t("common.text")])
+        : root.is-transition ? [I18n.t("clipInspector.transition")]
         : root.is-layer ? [I18n.t("configPane.filter")]
         : root.is-sound-layer ? [I18n.t("common.audio")]
         : root.is-shape ? [I18n.t("configPane.vectorImage")]
@@ -380,7 +382,8 @@ export component ConfigPane inherits Rectangle {
     property <string> strip-key: root.tabs.length + ":" + root.tabs[0] + ":"
         + (root.tabs.length > 1 ? root.tabs[1] : "") + ":"
         + (root.tabs.length > 2 ? root.tabs[2] : "") + ":"
-        + (root.is-shape ? "shape" : "") + ":" + I18n.t("common.video");
+        + (root.is-shape ? "shape" : "") + ":"
+        + (root.is-transition ? "transition" : "") + ":" + I18n.t("common.video");
     changed strip-key => { root.tabs-shown = root.strip-labels(); }
     /// A one-segment segmented control is a label wearing a costume, so a lone
     /// tab renders as the panel's plain heading instead.
@@ -428,7 +431,7 @@ export component ConfigPane inherits Rectangle {
                 : ["Sound", "AudioEffects"])
         : root.heading == "Effects" ? ["Effects"]
         : root.heading == "Text" ? ["Text", "Animate", "Mask"]
-        : (root.is-transition ? ["Layer", "Adjust", "Effects"] : ["Layer", "Adjust", "Effects", "Mask"]);
+        : (root.is-transition ? ["Layer", "Effects"] : ["Layer", "Adjust", "Effects", "Mask"]);
     /// A mark for each section, in the same order: where the clip sits,
     /// what makes it better, its colour's knobs; its level and its sound's
     /// chain; a layer's own strength, then its colour and its chain.
@@ -446,7 +449,7 @@ export component ConfigPane inherits Rectangle {
                 : [Glyph.volume, Glyph.waveform])
         : root.heading == "Effects" ? [Glyph.sparkle]
         : root.heading == "Text" ? [Glyph.text-mark, Glyph.circle-play, Glyph.mask-circle]
-        : (root.is-transition ? [Glyph.filter, Glyph.sliders, Glyph.sparkle]
+        : (root.is-transition ? [Glyph.filter, Glyph.sparkle]
             : [Glyph.filter, Glyph.sliders, Glyph.sparkle, Glyph.mask-circle]);
     }
     /// The sections as the strip shows them. Held, not bound (#768): see
@@ -465,7 +468,7 @@ export component ConfigPane inherits Rectangle {
         : root.heading == "Effects" ? [I18n.t("common.effects")]
         : root.heading == "Text" ? [I18n.t("common.text"), I18n.t("motion.animate"), I18n.t("mask.title")]
         : (root.is-transition
-            ? [I18n.t("common.layer"), I18n.t("common.adjust"), I18n.t("common.effects")]
+            ? [I18n.t("common.layer"), I18n.t("common.effects")]
             : [I18n.t("common.layer"), I18n.t("common.adjust"), I18n.t("common.effects"), I18n.t("mask.title")]);
     }
     property <string> sections-key: root.heading + ":"
@@ -720,6 +723,7 @@ export component ConfigPane inherits Rectangle {
                     remove => { root.transition-remove(); }
                     reset => { root.transition-reset(); }
                     duration-set(seconds) => { root.transition-duration-set(seconds); }
+                    save-preset => { root.transition-save-preset(); }
                 }
             }
         }
@@ -897,6 +901,19 @@ export component ConfigPane inherits Rectangle {
                 // Basic, with the clip's speed under it: one knob is not a
                 // page of its own.
                 if root.showing == "Basic": VerticalLayout {
+                    // The transition riding into this clip, with its
+                    // knobs - not only on its seam, which was the one
+                    // place it could be picked before.
+                    if root.transition.present && !root.is-transition: TransitionPanel {
+                        transition: root.transition;
+                        knobs: root.transition-knobs;
+                        choices: root.transition-choices;
+                        param-set(key, value) => { root.transition-param-set(key, value); }
+                        remove => { root.transition-remove(); }
+                        reset => { root.transition-reset(); }
+                        duration-set(seconds) => { root.transition-duration-set(seconds); }
+                        save-preset => { root.transition-save-preset(); }
+                    }
                     VideoPanel {
                         selected: root.selected;
                         with-speed: !root.is-image && !root.is-shape;
@@ -960,12 +977,29 @@ export component ConfigPane inherits Rectangle {
                     commit => { root.clip-commit(); }
                 }
 
-                if root.showing == "Layer": FilterPanel {
-                    selected: root.selected;
-                    help: root.is-sound-layer ? I18n.t("clipInspector.soundLayerTreatsTheMix")
-                        : I18n.t("clipInspector.layerTreatsEverythingUnder");
-                    set(field, value) => { root.clip-set(field, value); }
-                    commit => { root.clip-commit(); }
+                if root.showing == "Layer": VerticalLayout {
+                    // A transition clip's own panel: duration,
+                    // strength, speed, direction and every knob its
+                    // package declares. The layer panel under it keeps
+                    // the ramps.
+                    if root.is-transition && root.transition.present: TransitionPanel {
+                        transition: root.transition;
+                        knobs: root.transition-knobs;
+                        choices: root.transition-choices;
+                        param-set(key, value) => { root.transition-param-set(key, value); }
+                        remove => { root.transition-remove(); }
+                        reset => { root.transition-reset(); }
+                        duration-set(seconds) => { root.transition-duration-set(seconds); }
+                        save-preset => { root.transition-save-preset(); }
+                    }
+                    FilterPanel {
+                        selected: root.selected;
+                        strength-shown: !root.is-transition;
+                        help: root.is-sound-layer ? I18n.t("clipInspector.soundLayerTreatsTheMix")
+                            : I18n.t("clipInspector.layerTreatsEverythingUnder");
+                        set(field, value) => { root.clip-set(field, value); }
+                        commit => { root.clip-commit(); }
+                    }
                 }
 
                 if root.showing == "Shape": ShapePanel {

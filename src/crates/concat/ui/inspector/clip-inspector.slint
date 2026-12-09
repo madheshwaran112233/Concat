@@ -2853,6 +2853,8 @@ export component TransitionPanel inherits VerticalLayout {
     callback duration-set(seconds: float);
     /// One of the package's knobs moved.
     callback param-set(key: string, value: float);
+    /// Saved as a transition preset, under User Media > Transitions.
+    callback save-preset();
 
     property <float> duration;
 
@@ -2885,7 +2887,7 @@ export component TransitionPanel inherits VerticalLayout {
                         overflow: elide;
                     }
 
-                    Text {
+                    if root.transition.into != "": Text {
                         text: I18n.t1("clipInspector.transitionInto", root.transition.into);
                         color: Theme.fg-muted;
                         font-size: Theme.fs-sm;
@@ -2893,6 +2895,14 @@ export component TransitionPanel inherits VerticalLayout {
                     }
                 }
 
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: I18n.t("clipInspector.savePreset");
+                        ghost: true;
+                        clicked => { root.save-preset(); }
+                    }
+                }
                 VerticalLayout {
                     alignment: center;
                     Button {
@@ -2916,7 +2926,7 @@ export component TransitionPanel inherits VerticalLayout {
                 label: I18n.t("common.duration");
                 value <=> root.duration;
                 minimum: 0.05;
-                maximum: 5;
+                maximum: 10;
                 step: 0.05;
                 default-value: 0.5;
                 fmt: ParamFormat.seconds2;
@@ -2935,9 +2945,19 @@ export component TransitionPanel inherits VerticalLayout {
                     color: Theme.fg-muted;
                     font-size: Theme.fs-sm;
                 }
-                SegmentedControl {
+                // A few options are segments; many - the generic
+                // direction's six - would elide to nothing, so they
+                // are a dropdown.
+                if choice.options.length <= 4: SegmentedControl {
                     options: choice.options;
                     current: choice.current;
+                    changed(index) => { root.param-set(choice.key, choice.values[index]); }
+                }
+                if choice.options.length > 4: Select {
+                    options: choice.options;
+                    property <int> shown: choice.current;
+                    current: self.shown;
+                    changed shown => { self.current = self.shown; }
                     changed(index) => { root.param-set(choice.key, choice.values[index]); }
                 }
             }
@@ -3462,6 +3482,9 @@ export component FilterPanel inherits VerticalLayout {
     /// What the help says the layer does: a picture layer's or a sound
     /// layer's, the panel being the same for both.
     in property <string> help: I18n.t("clipInspector.layerTreatsEverythingUnder");
+    /// False when another panel above already shows the strength -
+    /// a transition clip's own panel does.
+    in property <bool> strength-shown: true;
 
     callback set(field: ClipField, value: float);
     callback commit();
@@ -3484,7 +3507,7 @@ export component FilterPanel inherits VerticalLayout {
     init => { root.seed(); }
     changed selected => { root.seed(); }
 
-    Section {
+    if root.strength-shown: Section {
         first: true;
         layer := SectionHeader {
             title: I18n.t("common.layer");
