@@ -33,7 +33,8 @@ use concat_doc::commands::{
     ClipMove, Command, Edge as TrimEdge, Framing, ItemPatch, KeyProperty, LaneFlag,
 };
 use concat_doc::model::{
-    self, Content, Effect, Item, ItemId, LaneId, MediaId, Model as Doc, TextAlign, Title,
+    self, Content, Effect, Item, ItemId, LaneId, MediaId, Model as Doc, SequenceId, TextAlign,
+    Title,
 };
 use concat_doc::{AnyId, Document, Tick, TickDur, TickLen};
 use concat_effects::Catalogue;
@@ -94,6 +95,7 @@ mod text;
 mod toast;
 mod user_media;
 pub use toast::ToastState;
+pub use user_media::is_user_media_path;
 mod vision;
 mod voice;
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -141,12 +143,9 @@ pub const MIN_DURATION: f32 = 1.0 / 60.0;
 
 /// The three lane heights, in logical pixels.
 ///
-/// Picture gets the tallest because a filmstrip is the one thing that needs
-/// the room; sound the middle, where an envelope still has shape. The ladder
-/// is what `TrackSize::Auto` picks from - see `lane_height`. Raised from
-/// 80/60/40: with the name strip and the sound band taken off, a video's
-/// frames had under forty pixels and a waveform under thirty, and both
-/// read as crammed.
+/// `TrackSize::Auto` - the default - draws the main lane medium and
+/// every lane above it small; large is there for a lane picked by
+/// hand in its header. See `lane_height`.
 const LANE_LARGE: f32 = 108.0;
 const LANE_MEDIUM: f32 = 80.0;
 const LANE_SMALL: f32 = 44.0;
@@ -1315,18 +1314,23 @@ pub struct Studio {
     /// `clip_presets`.
     pub clip_presets: Vec<crate::clip_presets::ClipPreset>,
     /// The User Media page's category: 0 All, then Effects,
-    /// Transitions and the three preset kinds.
+    /// Transitions and Clip Presets.
     pub user_media_category: i32,
+    /// The User Media page's search text.
+    pub user_media_query: String,
     /// What the User Media cards were last built from: the catalogue,
     /// the category and the presets' count and names hashed, so a
     /// publish that changes none of them leaves the cards alone.
-    pub user_media_stamp: std::cell::RefCell<Option<(usize, i32, u64)>>,
+    pub user_media_stamp: std::cell::RefCell<Option<(usize, i32, u64, u64)>>,
     /// The fonts in the app's own folder - imported from the Text
     /// inspector, or brought by a preset - as (family, file), read once at
     /// start and added to as files come in. Offered to every title; a
     /// project a title is set in one of them registers the file so the
     /// painter finds it. See `presets::installed_fonts`.
     pub installed_fonts: Vec<(String, String)>,
+    /// The fonts folder as the watch last saw it, so a font dropped
+    /// in while the app runs joins the picker without a restart.
+    pub fonts_seen: u64,
     /// The families the machine has, found on a worker after the window is
     /// up - the system's fonts take a moment to read - and empty until then.
     pub system_fonts: Vec<String>,
@@ -1657,13 +1661,25 @@ fn shelves(
         let name = meta.name.clone();
         let description = meta.description.clone();
         let starred = favourites.iter().any(|held| held == &meta.id);
-        let shown = if view.favourites {
-            starred
+        // Favourites narrows with the rest, it does not replace it:
+        // searching while the star is down used to show every
+        // favourite whatever was typed.
+        let shown = if view.favourites && !starred {
+            false
         } else if !query.is_empty() {
             // Across every shelf while a query is live. Someone typing
             // "echo" wants the echo, not the echo that happens to be filed
-            // where they were already looking.
-            name.to_lowercase().contains(&query) || description.to_lowercase().contains(&query)
+            // where they were already looking. Aliases match too:
+            // "autotune" and "grandma" are how those voices are asked
+            // for, and neither is in the name or description.
+            name.to_lowercase().contains(&query)
+                || description.to_lowercase().contains(&query)
+                || category.to_lowercase().contains(&query)
+                || meta.id.to_lowercase().contains(&query)
+                || meta
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.to_lowercase().contains(&query))
         } else if !view.category.is_empty() {
             package.matches_category(&view.category)
         } else if view.group >= 0 {
@@ -2110,7 +2126,10 @@ fn patch_words(patch: &ItemPatch) -> String {
         (patch.motion.is_some(), "animation"),
         (patch.filters.is_some(), "audio effects"),
         (patch.effects.is_some(), "effects"),
-        (patch.cut_in.is_some(), "transition"),
+        (
+            patch.cut_in.is_some() || patch.transition.is_some(),
+            "transition",
+        ),
         (patch.title.is_some(), "text"),
         (patch.shape.is_some(), "shape"),
         (patch.stream.is_some(), "audio track"),
@@ -2642,8 +2661,11 @@ fn chain_rows(chain: &[&Effect]) -> (Vec<AppliedEntryData>, Vec<AppliedParamData
                 max: 100.0,
                 step: 1.0,
                 default_value: 100.0,
+                // Held to the slider's range: a value stored outside
+                // it (an older project, the API) showed a knob past
+                // its end while the render clamped it anyway.
                 value: doc_view::param_or(entry, concat_effects::catalogue::INTENSITY, 100.0)
-                    as f32,
+                    .clamp(0.0, 100.0) as f32,
                 fmt: ParamFormat::Percent,
                 keyable: false,
                 keyed: false,
@@ -2899,6 +2921,10 @@ fn retired_effects(doc: &Doc) -> Vec<String> {
 pub enum Confirm {
     /// Deleting a whole lane, and every clip on it.
     RemoveTrack { lane: LaneId },
+    /// Deleting a whole timeline from its tab's close button, and
+    /// every clip on it. The strip asks first; it never deletes
+    /// directly.
+    RemoveTimeline { sequence: SequenceId },
     /// Exporting over a file that is already at `path`.
     ReplaceExport { path: String },
     /// Quitting though the project could not be saved, for `error`. A
@@ -3131,8 +3157,13 @@ impl Studio {
             text_presets,
             clip_presets,
             user_media_category: 0,
+            user_media_query: String::new(),
             user_media_stamp: std::cell::RefCell::new(None),
-            installed_fonts: presets::installed_fonts(&host.dirs),
+            installed_fonts: {
+                presets::ensure_fonts_dir(&host.dirs);
+                presets::installed_fonts(&host.dirs)
+            },
+            fonts_seen: presets::fonts_stamp(&host.dirs),
             system_fonts: Vec::new(),
             fonts_published: std::cell::Cell::new(None),
             font_query: String::new(),

@@ -89,6 +89,19 @@ impl Studio {
         self.media.thumbs.clear();
     }
 
+    /// Asks before the timeline at tab `index` goes: closing a tab
+    /// deletes the timeline and every clip on it, so the strip's
+    /// close button asks rather than deleting outright.
+    pub fn ask_remove_timeline(&mut self, index: i32) {
+        let Some(sequence) = usize::try_from(index)
+            .ok()
+            .and_then(|index| self.doc().view.tabs.get(index).copied())
+        else {
+            return;
+        };
+        self.confirm = Some(Confirm::RemoveTimeline { sequence });
+    }
+
     pub fn ask_remove_track(&mut self, row: i32) {
         let Some(lane) = self.row_track(row) else {
             return;
@@ -96,11 +109,50 @@ impl Studio {
         self.confirm = Some(Confirm::RemoveTrack { lane });
     }
 
+    /// Remove every empty track of the timeline showing, as one undo
+    /// step. The main (lowest) lane always stays - a timeline keeps
+    /// its structure even with nothing on it - and so do a locked
+    /// lane and a caption lane, whose emptiness is a setup, not
+    /// clutter. A lane with clips is never touched.
+    pub fn remove_empty_tracks(&mut self) {
+        let lanes = doc_view::lanes(self.doc());
+        let main = lanes.first().copied();
+        let empty: Vec<LaneId> = lanes
+            .into_iter()
+            .filter(|lane| Some(*lane) != main)
+            .filter(|lane| !self.lane_locked(*lane))
+            .filter(|lane| {
+                doc_view::lane(self.doc(), *lane).is_some_and(|held| held.captions.is_none())
+            })
+            .filter(|lane| doc_view::on_lane(self.doc(), *lane).next().is_none())
+            .collect();
+        if empty.is_empty() {
+            self.notify(&t("studio.noEmptyTracks"), false);
+            return;
+        }
+        let count = empty.len();
+        self.flush_commit();
+        let commands: Vec<Command> = empty
+            .into_iter()
+            .map(|lane| Command::RemoveTrack { lane })
+            .collect();
+        let command = match commands.len() {
+            1 => commands.into_iter().next().unwrap(),
+            _ => Command::Batch { commands },
+        };
+        self.apply(command);
+        self.notify(&tf("studio.emptyTracksRemoved", &[&count]), false);
+    }
+
     /// The confirmation sheet's answer: go ahead with what it asked about.
     pub fn confirm_accepted(&mut self) {
         match self.confirm.take() {
             Some(Confirm::RemoveTrack { lane }) => {
                 self.apply(Command::RemoveTrack { lane });
+            }
+            Some(Confirm::RemoveTimeline { sequence }) => {
+                self.selection.clear();
+                self.apply(Command::RemoveTimeline { sequence });
             }
             Some(Confirm::ReplaceExport { .. }) => {
                 self.handle(crate::panes::Msg::Export(
@@ -148,6 +200,27 @@ impl Studio {
                 crate::ui::ConfirmData {
                     open: true,
                     title: t("timeline.deleteTrackTitle").into(),
+                    message: message.into(),
+                    action: t("common.delete").into(),
+                    ..Default::default()
+                }
+            }
+            Confirm::RemoveTimeline { sequence } => {
+                let name = self
+                    .doc()
+                    .sequences
+                    .get(*sequence)
+                    .map(|held| held.name.clone())
+                    .unwrap_or_default();
+                let clips = doc_view::items_of(self.doc(), *sequence).len();
+                let message = match clips {
+                    0 => tf("timeline.deleteTimelineEmpty", &[&name]),
+                    1 => tf("timeline.deleteTimelineOneClip", &[&name]),
+                    many => tf("timeline.deleteTimelineClips", &[&name, &many]),
+                };
+                crate::ui::ConfirmData {
+                    open: true,
+                    title: t("timeline.deleteTimelineTitle").into(),
                     message: message.into(),
                     action: t("common.delete").into(),
                     ..Default::default()
@@ -219,30 +292,23 @@ impl Studio {
             .map_or(TrackSize::Auto, |view| view.size)
     }
 
-    /// How tall one lane is drawn: a lane takes the height of the tallest
-    /// thing on it, without the lanes having to be typed. An empty one takes
-    /// the middle size.
+    /// How tall one lane is drawn. By default (`TrackSize::Auto`) the
+    /// main lane - the lowest, where the cut itself sits - is medium
+    /// and every lane above it is small, whatever is on them: the
+    /// main track is the one being read, the rest are overlays. A
+    /// size picked in the lane's header is the person's own and is
+    /// kept as picked.
     pub(super) fn lane_height(&self, lane: LaneId) -> f32 {
         match self.lane_size(&lane.to_string()) {
             TrackSize::Small => LANE_SMALL,
             TrackSize::Medium => LANE_MEDIUM,
             TrackSize::Large => LANE_LARGE,
             TrackSize::Auto => {
-                let tallest = doc_view::on_lane(self.doc(), lane)
-                    .map(|(_, item)| match self.kind(item) {
-                        Kind::Video | Kind::Image | Kind::Other => LANE_LARGE,
-                        Kind::Audio => LANE_MEDIUM,
-                        // A title is its name strip alone; a layer has no
-                        // picture at all; a shape's name says what it is.
-                        // None needs a body's height.
-                        Kind::Text
-                        | Kind::Layer
-                        | Kind::SoundLayer
-                        | Kind::Shape
-                        | Kind::Transition => LANE_SMALL,
-                    })
-                    .fold(0.0_f32, f32::max);
-                if tallest > 0.0 { tallest } else { LANE_MEDIUM }
+                if doc_view::lanes(self.doc()).first() == Some(&lane) {
+                    LANE_MEDIUM
+                } else {
+                    LANE_SMALL
+                }
             }
         }
     }

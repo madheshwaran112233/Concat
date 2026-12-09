@@ -1020,21 +1020,18 @@ impl Studio {
 
     /// The selected transition, as the inspector's panel for it shows it.
     pub(super) fn selected_transition_data(&self) -> crate::ui::SelectedTransitionData {
-        let Some(clip) = self.selected_transition() else {
-            return Default::default();
-        };
-        let Some(cut) = clip.cut_in.as_ref() else {
+        let Some(target) = self.inspector_transition() else {
             return Default::default();
         };
         let name = Catalogue::builtin()
-            .get(&cut.effect.package)
+            .get(&target.effect.package)
             .map(|package| package.manifest.effect.name.clone())
-            .unwrap_or_else(|| label_of(&cut.effect.package));
+            .unwrap_or_else(|| label_of(&target.effect.package));
         crate::ui::SelectedTransitionData {
             present: true,
             name: name.into(),
-            duration: doc_view::len_secs(cut.len) as f32,
-            into: clip.name.as_str().into(),
+            duration: target.duration as f32,
+            into: target.into.as_str().into(),
         }
     }
 
@@ -1044,17 +1041,36 @@ impl Studio {
     pub(super) fn transition_knobs(
         &self,
     ) -> (Vec<AppliedParamData>, Vec<crate::ui::TransitionChoiceData>) {
-        let Some(transition) = self
-            .selected_transition()
-            .and_then(|clip| clip.cut_in.as_ref())
-            .map(|cut| &cut.effect)
-        else {
+        let Some(target) = self.inspector_transition() else {
             return Default::default();
         };
+        let transition = &target.effect;
         let Some(package) = Catalogue::builtin().get(&transition.package) else {
             return Default::default();
         };
         let (mut knobs, mut choices) = (Vec::new(), Vec::new());
+        // A transition clip's strength, its opacity. A cut's transition
+        // has no strength of its own - its package's knobs are below.
+        if target.layer {
+            knobs.push(AppliedParamData {
+                entry: 0,
+                key: "transition-strength".into(),
+                label: t("clipInspector.strength").into(),
+                group: "".into(),
+                unit: "%".into(),
+                min: 0.0,
+                max: 100.0,
+                step: 1.0,
+                default_value: 100.0,
+                value: (target.opacity * 100.0) as f32,
+                fmt: format_of("%"),
+                keyable: false,
+                keyed: false,
+                here: false,
+                prev: false,
+                next: false,
+            });
+        }
         // Every transition answers to speed; one with no direction of its
         // own also answers to the generic turn. Reserved keys the
         // catalogue honours in transition_pass.
@@ -2299,19 +2315,38 @@ impl Studio {
             ),
             rule(),
         ];
-        // Split by scenes, under Split at playhead: a video's row
-        // alone, since only footage has shots to find.
+        // Split by scenes, under Split at playhead: a video's rows
+        // alone, since only footage has shots to find. One row per
+        // sensitivity - the menu has no submenus - with the
+        // remembered one checked; picking a row runs at that
+        // sensitivity and remembers it.
         if kind == Kind::Video {
-            rows.insert(
-                5,
-                action(
-                    "split-scenes",
-                    t("studio.splitByScenes"),
-                    Glyph::Split,
-                    "",
-                    !locked,
+            let chosen = self.prefs.scene_sensitivity();
+            for (at, (id, label, sensitivity)) in [
+                (
+                    "split-scenes-low",
+                    "studio.splitByScenesLow",
+                    crate::prefs::SceneSensitivity::Low,
                 ),
-            );
+                (
+                    "split-scenes-medium",
+                    "studio.splitByScenesMedium",
+                    crate::prefs::SceneSensitivity::Medium,
+                ),
+                (
+                    "split-scenes-high",
+                    "studio.splitByScenesHigh",
+                    crate::prefs::SceneSensitivity::High,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                rows.insert(
+                    5 + at,
+                    check(id, &t(label), "", chosen == sensitivity, !locked),
+                );
+            }
         }
         // Compound clips and presets, on the group the menu acts on:
         // the selection when this clip is one of it, else this clip.
@@ -2349,26 +2384,21 @@ impl Studio {
                 ));
             }
             rows.push(action(
-                "save-preset-effects",
-                t("studio.saveEffectsPreset"),
-                Glyph::Tag,
-                "",
-                true,
-            ));
-            rows.push(action(
-                "save-preset-effects-sound",
-                t("studio.saveEffectsSoundPreset"),
-                Glyph::Tag,
-                "",
-                true,
-            ));
-            rows.push(action(
                 "save-preset-clip",
                 t("studio.saveClipPreset"),
                 Glyph::Tag,
                 "",
                 true,
             ));
+            if matches!(clip.content, Content::Transition(_)) || clip.cut_in.is_some() {
+                rows.push(action(
+                    "save-transition-preset",
+                    t("studio.saveTransitionPreset"),
+                    Glyph::Transition,
+                    "",
+                    true,
+                ));
+            }
             rows.push(rule());
         }
         // The picture sized to the frame, whole or covering it: beside the

@@ -175,14 +175,18 @@ impl Studio {
                 self.split_at(at, true);
             }
             "split-scenes" => self.split_by_scenes(id),
+            "split-scenes-low" => self.split_by_scenes_at(id, crate::prefs::SceneSensitivity::Low),
+            "split-scenes-medium" => {
+                self.split_by_scenes_at(id, crate::prefs::SceneSensitivity::Medium)
+            }
+            "split-scenes-high" => {
+                self.split_by_scenes_at(id, crate::prefs::SceneSensitivity::High)
+            }
             "make-compound" => self.make_compound(id),
             "open-compound" => self.open_compound(id),
             "break-compound" => self.break_compound(id),
-            "save-preset-effects" => self.save_preset(id, crate::clip_presets::PresetKind::Effects),
-            "save-preset-effects-sound" => {
-                self.save_preset(id, crate::clip_presets::PresetKind::EffectsSound)
-            }
             "save-preset-clip" => self.save_preset(id, crate::clip_presets::PresetKind::Clip),
+            "save-transition-preset" => self.save_transition_preset(Some(id)),
             "freeze" => self.freeze_at_playhead(),
             // The clip right-clicked, or the selection when it is one of
             // it, as Delete takes it.
