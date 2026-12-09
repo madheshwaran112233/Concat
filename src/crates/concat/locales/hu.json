@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Stabilizálás: {0}",
   "studio.stabilizeSkipped": "A Concat bezáródott egy klip remegésének mérése közben, ezért a stabilizálása kimarad, és a projekt megnyílik. Kapcsold ki, majd be a Stabilizálást az újrapróbáláshoz.",
   "studio.stereo": "sztereó",
-  "studio.stillHasNoSound": "Az állóképnek nincs szűrhető hangja",
   "studio.templateNoLongerAvailable": "Ez a sablon már nem érhető el.",
   "studio.templateSlotWrongKind": "A kiválasztott fájl nem megfelelő típusú a(z) „{0}” helyhez.",
   "studio.textToSpeech": "Szövegfelolvasás…",

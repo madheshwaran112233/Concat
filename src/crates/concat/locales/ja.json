@@ -1092,7 +1092,6 @@
   "studio.stabilize": "手ぶれ補正: {0}",
   "studio.stabilizeSkipped": "クリップの揺れの測定中に Concat が終了したため、その手ぶれ補正をスキップしてプロジェクトを開きます。やり直すには、手ぶれ補正をオフにしてからもう一度オンにしてください。",
   "studio.stereo": "ステレオ",
-  "studio.stillHasNoSound": "静止画にはフィルターをかける音声がありません",
   "studio.templateNoLongerAvailable": "このテンプレートはもう使えません。",
   "studio.templateSlotWrongKind": "選んだファイルは枠「{0}」に合う種類ではありません。",
   "studio.textToSpeech": "テキスト読み上げ…",

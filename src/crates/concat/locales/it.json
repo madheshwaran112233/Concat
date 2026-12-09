@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Stabilizza: {0}",
   "studio.stabilizeSkipped": "Concat si è chiuso mentre misurava il tremolio di una clip, quindi la sua stabilizzazione viene saltata e il progetto si apre. Disattiva e riattiva Stabilizza per riprovare.",
   "studio.stereo": "stereo",
-  "studio.stillHasNoSound": "Un'immagine fissa non ha suono da filtrare",
   "studio.templateNoLongerAvailable": "Quel modello non è più disponibile.",
   "studio.templateSlotWrongKind": "Il file scelto non è del tipo giusto per lo spazio «{0}».",
   "studio.textToSpeech": "Sintesi vocale…",
