@@ -250,6 +250,10 @@ pub struct SpeechPane {
     /// a recording is not always where the speaking is.
     pub reference_start: f64,
     pub running: bool,
+    /// A read has finished this session: Regenerate is offered only
+    /// then, since before the first take it is Generate under another
+    /// name.
+    pub generated: bool,
     /// How far the running read looks.
     pub pace: Pace,
     /// The model and the length of the running read: what its timing is
@@ -361,6 +365,7 @@ impl SpeechPane {
                     use_sample: false,
                     sample: 0,
                     reference_start: 0.0,
+                    generated: self.generated,
                     speakers: std::mem::take(&mut self.speakers),
                     timings: std::mem::take(&mut self.timings),
                     saved: std::mem::take(&mut self.saved),
@@ -598,6 +603,7 @@ impl SpeechPane {
                 }
                 match *result {
                     Ok(summary) => {
+                        self.generated = true;
                         // Marked as read aloud: the bin shelves it under
                         // Generated › Speech, apart from the imports.
                         let mut media = summary.to_new_media();
@@ -1159,6 +1165,7 @@ impl SpeechPane {
             reference_length: length as f32,
             reference_start: self.reference_offset(length) as f32,
             running: self.running,
+            generated: self.generated,
             progress: self.pace.floor,
             ceiling: self.pace.ceiling,
             step: self.pace.step,

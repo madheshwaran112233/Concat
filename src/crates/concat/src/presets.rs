@@ -387,37 +387,123 @@ pub fn fonts_dir(dirs: &AppDirs) -> PathBuf {
     dirs.config.join("fonts")
 }
 
-/// Copies a font file into [`fonts_dir`], unless one of that name is there
-/// already, and says where it landed. None when it cannot be copied.
+/// [`fonts_dir`], made if it is not there yet, so it is there to
+/// drop font files into.
+pub fn ensure_fonts_dir(dirs: &AppDirs) -> PathBuf {
+    let dir = fonts_dir(dirs);
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        log::warn!("fonts: could not create {}: {error}", dir.display());
+    }
+    dir
+}
+
+/// Copies a font file into [`fonts_dir`] and says where it landed.
+/// None when it cannot be copied. A file of that name already there
+/// is kept only when it is the same font byte for byte: two
+/// different fonts sharing a file name (`font.ttf` from two places)
+/// used to leave the first in place while the import reported the
+/// second's family, so the picker offered a face the painter could
+/// not find in the file registered for it. The newcomer lands
+/// beside it under a numbered name instead.
 pub fn install_font_file(dirs: &AppDirs, source: &Path) -> Option<PathBuf> {
     let name = source.file_name()?;
     let fonts = fonts_dir(dirs);
-    let installed = fonts.join(name);
-    if !installed.is_file() {
-        std::fs::create_dir_all(&fonts).ok()?;
-        std::fs::copy(source, &installed).ok()?;
+    std::fs::create_dir_all(&fonts).ok()?;
+    let body = std::fs::read(source).ok()?;
+    let stem = Path::new(name)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "font".to_owned());
+    let extension = Path::new(name)
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    for number in 1..=99 {
+        let candidate = if number == 1 {
+            fonts.join(name)
+        } else {
+            fonts.join(format!("{stem}-{number}{extension}"))
+        };
+        match std::fs::read(&candidate) {
+            Ok(held) if held == body => return Some(candidate),
+            Ok(_) => continue,
+            Err(_) => {
+                std::fs::write(&candidate, &body).ok()?;
+                return Some(candidate);
+            }
+        }
     }
-    Some(installed)
+    // Ninety-nine fonts of one name is a folder gone wrong, not an
+    // import to keep numbering.
+    None
 }
 
-/// Every family in [`fonts_dir`], with the file that carries it: what the
-/// font picker offers beyond the bundled face and the system's, in the
-/// order the files are found. A file that is not a font is passed over.
-pub fn installed_fonts(dirs: &AppDirs) -> Vec<(String, String)> {
+/// The font files under [`fonts_dir`]: directly in it, or one
+/// folder deeper - a family dropped in as a folder of weights is
+/// the shape font downloads arrive in, and it used to be passed
+/// over. Sorted, so the listing is the same every launch.
+fn font_files(dirs: &AppDirs) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(fonts_dir(dirs)) else {
         return Vec::new();
     };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file())
-        .collect();
+    let mut paths = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.is_file() {
+            paths.push(path);
+        } else if path.is_dir()
+            && let Ok(inner) = std::fs::read_dir(&path)
+        {
+            paths.extend(
+                inner
+                    .filter_map(Result::ok)
+                    .map(|inner| inner.path())
+                    .filter(|inner| inner.is_file()),
+            );
+        }
+    }
     paths.sort();
-    let mut out = Vec::new();
-    for path in paths {
+    paths
+}
+
+/// A number that changes when the font files under [`fonts_dir`]
+/// do: what a watcher polls, cheaply, to know the picker is worth
+/// rebuilding after a font is dropped in while the app runs.
+pub fn fonts_stamp(dirs: &AppDirs) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for path in font_files(dirs) {
+        path.hash(&mut hasher);
+        if let Ok(meta) = std::fs::metadata(&path) {
+            meta.len().hash(&mut hasher);
+            if let Ok(modified) = meta.modified()
+                && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                since.as_nanos().hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+/// Every family in [`fonts_dir`], with each file that carries it:
+/// what the font picker offers beyond the bundled face and the
+/// system's, in the order the files are found. A file that is not a
+/// font is passed over. A family carried by several files (a weight
+/// each) appears once per file: the picker dedups the name, and
+/// registering the family on a project registers every file, or the
+/// painter only ever sees the first weight.
+pub fn installed_fonts(dirs: &AppDirs) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for path in font_files(dirs) {
         let file = path.to_string_lossy().into_owned();
         for family in concat_text::families_in(&path) {
-            out.push((family, file.clone()));
+            if !out
+                .iter()
+                .any(|held| held == &(family.clone(), file.clone()))
+            {
+                out.push((family, file.clone()));
+            }
         }
     }
     out
@@ -591,5 +677,44 @@ mod tests {
             })
         );
         assert_eq!(style.case, TextCase::Upper);
+    }
+
+    /// A font dropped into the fonts folder as a folder of its own
+    /// is listed, once; and importing a different font under a file
+    /// name already taken lands beside it instead of silently
+    /// keeping the first.
+    #[test]
+    fn fonts_in_a_folder_list_once_and_a_name_clash_lands_beside() {
+        let root = std::env::temp_dir().join(format!("concat-fonts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = AppDirs::under(&root);
+        let family_dir = ensure_fonts_dir(&dirs).join("Inter");
+        std::fs::create_dir_all(&family_dir).expect("mkdir");
+        std::fs::write(family_dir.join("regular.ttf"), concat_text::BASE_FONTS[0]).expect("write");
+        std::fs::write(family_dir.join("bold.ttf"), concat_text::BASE_FONTS[0]).expect("write");
+        std::fs::write(family_dir.join("notes.txt"), b"not a font").expect("write");
+        let listed = installed_fonts(&dirs);
+        // One entry per file, so both weights can be registered; the
+        // picker dedups the family name itself.
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        assert!(listed.iter().all(|(family, _)| family == "Inter"));
+
+        // Two different fonts, one file name.
+        let one = root.join("one").join("font.ttf");
+        let two = root.join("two").join("font.ttf");
+        std::fs::create_dir_all(one.parent().unwrap()).expect("mkdir");
+        std::fs::create_dir_all(two.parent().unwrap()).expect("mkdir");
+        std::fs::write(&one, concat_text::BASE_FONTS[0]).expect("write");
+        std::fs::write(&two, concat_text::BASE_FONTS[1]).expect("write");
+        let first = install_font_file(&dirs, &one).expect("installs");
+        let second = install_font_file(&dirs, &two).expect("installs");
+        assert_ne!(first, second);
+        assert_eq!(
+            std::fs::read(&second).expect("read"),
+            concat_text::BASE_FONTS[1]
+        );
+        // The same font again lands where it already is.
+        assert_eq!(install_font_file(&dirs, &one), Some(first));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

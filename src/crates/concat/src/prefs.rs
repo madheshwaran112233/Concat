@@ -318,6 +318,19 @@ impl PlayheadStep {
     }
 }
 
+/// How eager Split by scenes is to call a change a cut, as the clip
+/// menu's three rows offer it. Medium until the menu says otherwise;
+/// the choice is remembered, since footage whose shots look alike
+/// wants High every time, not once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SceneSensitivity {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
 /// Remembered preferences.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -476,6 +489,10 @@ pub struct Preferences {
     /// means the project's own folder (#750 / #836).
     #[serde(default)]
     pub export_folders: BTreeMap<String, String>,
+    /// Split by scenes' sensitivity, last chosen on the clip menu.
+    /// `None` is Medium; read it through
+    /// [`Preferences::scene_sensitivity`].
+    pub scene_sensitivity: Option<SceneSensitivity>,
     /// What this run knows of the file; see [`OnDisk`].
     #[serde(skip)]
     disk: OnDisk,
@@ -576,6 +593,11 @@ impl Preferences {
     /// `playhead_step`.
     pub fn playhead_step(&self) -> PlayheadStep {
         self.playhead_step.unwrap_or_default()
+    }
+
+    /// Split by scenes' sensitivity; see `scene_sensitivity`.
+    pub fn scene_sensitivity(&self) -> SceneSensitivity {
+        self.scene_sensitivity.unwrap_or_default()
     }
 
     /// Whether videos get scrub copies; see `scrub_copies`.
@@ -1038,6 +1060,28 @@ mod tests {
             assert_eq!(PlayheadStep::at(step.index()), Some(step));
         }
         assert_eq!(PlayheadStep::at(PlayheadStep::ALL.len()), None);
+    }
+
+    /// Split by scenes is Medium until the clip menu chooses, and
+    /// the choice is written as `sceneSensitivity` and read back.
+    #[test]
+    fn scene_sensitivity_is_medium_until_chosen() {
+        let untouched: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(untouched.scene_sensitivity(), SceneSensitivity::Medium);
+        for chosen in [
+            SceneSensitivity::Low,
+            SceneSensitivity::Medium,
+            SceneSensitivity::High,
+        ] {
+            let prefs = Preferences {
+                scene_sensitivity: Some(chosen),
+                ..Preferences::default()
+            };
+            let text = serde_json::to_string(&prefs).unwrap();
+            assert!(text.contains(r#""sceneSensitivity":"#), "{text}");
+            let back: Preferences = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.scene_sensitivity(), chosen, "{text}");
+        }
     }
 
     /// A kept look comes back as the title it was kept from, through the

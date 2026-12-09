@@ -354,7 +354,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                     let to_library = studio.sounds.shown
                         && !paths.is_empty()
                         && paths.iter().all(|path| concat_host::sounds::is_sound(path));
-                    if studio.on_start {
+                    // Packages and presets dropped anywhere go to User
+                    // Media: a .zip, a preset .json or a package folder
+                    // is not footage for the bin.
+                    let to_user_media = !studio.on_start
+                        && !paths.is_empty()
+                        && paths.iter().all(|path| studio::is_user_media_path(path));
+                    if to_user_media {
+                        studio.import_user_media_paths(paths);
+                    } else if studio.on_start {
                         // On the launch screen there is no project to
                         // import into: a dropped project opens, and media
                         // starts one.
@@ -454,6 +462,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // frame. One that will not load is skipped, and its reason is the
     // first thing the window says.
     let mut studio = Studio::new(host);
+    // The user's installed fonts, so the picker previews each family
+    // in its own face.
+    fonts::register_files(studio.installed_fonts.iter().map(|(_, path)| path.as_str()));
     if safe {
         studio.notify(&i18n::t("start.safeMode"), false);
     } else if platform::no_graphics_driver() {
@@ -1226,6 +1237,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.apply_user_media(kind.as_str(), id.as_str(), label.as_str());
         }
     ));
+    // Nothing borrowed: the dialogs are asked on a turn of their own.
+    editor.on_library_import_user_media(Studio::import_user_media_files);
+    editor.on_library_import_user_media_folder(Studio::import_user_media_folder);
+    editor.on_library_user_search_changed(on_window!(|state, text: SharedString| {
+        state.user_media_query = text.to_string();
+    }));
 
     // ── the inspector's effect stacks ──
     editor.on_add_effect(on_window!(|state, _audio: bool| {
@@ -1266,11 +1283,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }
     }));
     editor.on_tab_close_requested(on_window!(|state, index: i32| {
-        let Some(sequence) = state.doc().view.tabs.get(index.max(0) as usize).copied() else {
-            return;
-        };
-        state.selection.clear();
-        state.apply(Command::RemoveTimeline { sequence });
+        // Closing a tab deletes the timeline: ask first.
+        state.ask_remove_timeline(index);
     }));
 
     // ── the tray ──
@@ -1314,6 +1328,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_add_track(on_window!(|state, bottom: bool| {
         state.apply(Command::AddTrack { bottom });
+    }));
+    editor.on_remove_empty_tracks(on_window!(|state| {
+        state.remove_empty_tracks();
+    }));
+    editor.on_compound_back_to(on_window!(|state, index: i32| {
+        state.compound_back_to(index);
+    }));
+    editor.on_clip_double_clicked(on_window!(|state, id: SharedString| {
+        state.open_compound(id.as_str());
     }));
     editor.on_delete_selected(on_window!(|state| {
         state.delete_selected();
@@ -1984,6 +2007,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_transition_param_set(on_window!(|state, key: SharedString, value: f32| {
         state.set_transition_param(key.as_str(), f64::from(value));
+    }));
+    editor.on_transition_save_preset(on_window!(|state| {
+        state.save_transition_preset(None);
     }));
 
     // ── the context menu ──
