@@ -256,6 +256,12 @@ impl Ed<'_> {
                 None => self.mint()?,
             };
         }
+        if let Some(effect) = &mut patch.transition {
+            effect.id = match &item.content {
+                Content::Transition(old) => old.id,
+                _ => self.mint()?,
+            };
+        }
         self.update(id, |item| {
             let p = patch;
             if let Some(stream) = p.stream
@@ -329,6 +335,11 @@ impl Ed<'_> {
             }
             if let Some(cut_in) = p.cut_in {
                 item.cut_in = cut_in;
+            }
+            if let Some(effect) = p.transition
+                && let Content::Transition(old) = &mut item.content
+            {
+                *old = effect;
             }
             if let Some(volume) = p.volume.filter(|v| v.is_finite()) {
                 item.sound.volume.value = volume.max(0.0);

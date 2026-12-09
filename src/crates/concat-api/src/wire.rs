@@ -2640,6 +2640,7 @@ fn patch(item: &m::Item, model: &Model, patch: &ClipPatch) -> Result<doc::ItemPa
                     .transpose()
             })
             .transpose()?,
+        transition: None,
         volume: patch
             .volume
             .map(|v| finite(v, "volume").map(|v| v.max(0.0)))

@@ -648,6 +648,33 @@ fn shapes_layers_and_transitions() {
     ));
     assert!(item(&h, t).is_transition());
     assert_eq!(item(&h, t).len, len(1.0));
+    // Its knobs are edited through the patch's transition, keeping
+    // the effect's id: a transition clip's package is its content,
+    // not a chain link, so this is the only road to its settings.
+    let Content::Transition(before) = &item(&h, t).content else {
+        panic!("a transition clip");
+    };
+    let before_id = before.id;
+    let mut tuned = before.clone();
+    tuned.params.insert(
+        "transition-speed".into(),
+        concat_doc::model::Param::fixed(Some(2.0)),
+    );
+    exec(
+        &mut h,
+        Command::UpdateClip {
+            item: t,
+            patch: ItemPatch {
+                transition: Some(tuned),
+                ..ItemPatch::default()
+            },
+        },
+    );
+    let Content::Transition(after) = &item(&h, t).content else {
+        panic!("a transition clip");
+    };
+    assert_eq!(after.id, before_id);
+    assert_eq!(after.params["transition-speed"].value, Some(2.0));
     // Over nothing is refused, and changes nothing.
     let rev = h.current().revision();
     let refused = try_exec(

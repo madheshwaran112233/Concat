@@ -296,6 +296,10 @@ pub struct ItemPatch {
     /// The transition on the cut into it. Its package keeps the id the
     /// one there had.
     pub cut_in: Option<Option<CutIn>>,
+    /// The transition a transition clip is: its package and knobs,
+    /// whole. Only a transition clip takes it, and it keeps the id
+    /// the one there had.
+    pub transition: Option<Effect>,
     /// Its gain; below zero is zero.
     pub volume: Option<f64>,
 }
@@ -922,7 +926,9 @@ pub enum Command {
         /// The name.
         name: String,
     },
-    /// `selectTimeline`: which sequence shows. View state: no step.
+    /// `selectTimeline`: which sequence shows. View state: no step. A
+    /// sequence nested inside another shows as its sub-timeline and
+    /// opens no tab.
     SelectTimeline {
         /// The sequence.
         sequence: SequenceId,

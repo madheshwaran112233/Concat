@@ -669,6 +669,82 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The starter packages a person is told to make - a warm
+    /// filter and a wipe transition, format 2 with a shader each -
+    /// dropped into a config folder's `effects` (on Windows,
+    /// `%APPDATA%\app.concat.editor\effects`) load and are offered:
+    /// by id, with their folder, of their kind. One nested a level
+    /// too deep, the shape an unzip leaves, loads too; one saved by
+    /// Windows as `effect.toml.txt` is reported, not ignored.
+    #[test]
+    fn starter_custom_packages_load_from_a_config_effects_folder() {
+        let config = std::env::temp_dir().join(format!("concat-starter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&config);
+        let effects = config.join("app.concat.editor").join("effects");
+        let warm = effects.join("my.warm");
+        std::fs::create_dir_all(&warm).expect("mkdir");
+        std::fs::write(
+            warm.join("effect.toml"),
+            "format = 2\n[effect]\nid = \"my.warm\"\nname = \"My Warm\"\nkind = \"filter\"\n\
+             category = \"Custom\"\ndescription = \"A warm look of my own.\"\n\
+             [[param]]\nkey = \"amount\"\nlabel = \"Amount\"\nmin = 0\nmax = 100\n\
+             default = 50\nunit = \"%\"\n[wgsl]\nentry = \"effect.wgsl\"\n",
+        )
+        .expect("manifest");
+        std::fs::write(
+            warm.join("effect.wgsl"),
+            "struct Params { amount: f32 }\n\
+             fn effect(uv: vec2<f32>) -> vec4<f32> {\n\
+                 let c = sample(uv);\n\
+                 let a = clamp(params.amount, 0.0, 100.0) / 100.0;\n\
+                 return vec4<f32>(c.rgb * vec3<f32>(1.0 + 0.2 * a, 1.0, 1.0 - 0.2 * a), c.a);\n\
+             }",
+        )
+        .expect("shader");
+        // Nested one folder too deep, as an extracted zip leaves it.
+        let wipe = effects.join("my.wipe").join("my.wipe");
+        std::fs::create_dir_all(&wipe).expect("mkdir");
+        std::fs::write(
+            wipe.join("effect.toml"),
+            "format = 2\n[effect]\nid = \"my.wipe\"\nname = \"My Wipe\"\n\
+             kind = \"transition\"\ncategory = \"Custom\"\n\
+             description = \"A wipe of my own.\"\n\
+             [transition]\nentry = \"effect.wgsl\"\n",
+        )
+        .expect("manifest");
+        std::fs::write(
+            wipe.join("effect.wgsl"),
+            "fn transition(uv: vec2<f32>, progress: f32) -> vec4<f32> {\n\
+                 return select(from_at(uv), to_at(uv), uv.x < progress);\n\
+             }",
+        )
+        .expect("shader");
+        // And one Windows named wrong.
+        let wrong = effects.join("my.cool");
+        std::fs::create_dir_all(&wrong).expect("mkdir");
+        std::fs::write(wrong.join("effect.toml.txt"), "format = 2\n").expect("manifest");
+        std::fs::write(
+            wrong.join("effect.wgsl"),
+            "fn effect(uv: vec2<f32>) -> vec4<f32> { return sample(uv); }",
+        )
+        .expect("shader");
+
+        let mut catalogue = Catalogue::new();
+        let errors = catalogue.load_dir(&effects);
+        let warm = catalogue.get("my.warm").expect("my.warm loads");
+        assert_eq!(warm.kind(), Kind::Filter);
+        assert_eq!(warm.folder, Some(effects.join("my.warm")));
+        assert!(!warm.trial_passes().is_empty(), "its shader can be tried");
+        let wipe = catalogue.get("my.wipe").expect("my.wipe loads, nested");
+        assert_eq!(wipe.kind(), Kind::Transition);
+        assert!(wipe.folder.is_some());
+        // The misnamed one is the only complaint, and it says the fix.
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].to_string().contains(".txt"), "{errors:?}");
+        assert!(catalogue.get("my.cool").is_none());
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
     #[test]
     fn package_folders_lists_only_folders_with_a_manifest() {
         let folder = scratch(

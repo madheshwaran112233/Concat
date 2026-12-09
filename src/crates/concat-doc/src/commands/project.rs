@@ -322,6 +322,25 @@ impl Ed<'_> {
         if self.d.items.index().nesting(sequence).next().is_some() {
             return refuse("That timeline is placed inside another; take it out of there first.");
         }
+        // The sequence showing may be a compound clip's inside, nested
+        // in the timeline going: it is showing through that timeline,
+        // so it moves on with it rather than being left showing with
+        // no parent to go back to.
+        let showing_gone = self.d.view.showing.is_some_and(|showing| {
+            let mut at = Some(showing);
+            let mut seen = Vec::new();
+            while let Some(current) = at {
+                if current == sequence {
+                    return true;
+                }
+                if seen.contains(&current) {
+                    return false;
+                }
+                seen.push(current);
+                at = self.parent_sequence(current);
+            }
+            false
+        });
         for lane in lanes(self.d, sequence) {
             let on: Vec<ItemId> = self
                 .d
@@ -339,7 +358,7 @@ impl Ed<'_> {
         let tabs = &mut self.d.view.tabs;
         let place = tabs.iter().position(|t| *t == sequence);
         tabs.retain(|t| *t != sequence);
-        if self.d.view.showing == Some(sequence) {
+        if showing_gone {
             let tabs = &self.d.view.tabs;
             let next = place
                 .and_then(|at| {
@@ -354,13 +373,33 @@ impl Ed<'_> {
         Ok(())
     }
 
-    /// `selectTimeline`.
+    /// The sequence a compound clip holding `sequence` stands on, if
+    /// one does: the parent a sub-timeline goes back to.
+    fn parent_sequence(&self, sequence: SequenceId) -> Option<SequenceId> {
+        self.d
+            .items
+            .index()
+            .nesting(sequence)
+            .filter_map(|item| self.d.items.get(item))
+            .filter_map(|item| self.d.lanes.get(item.lane))
+            .map(|lane| lane.sequence)
+            .find(|parent| *parent != sequence)
+    }
+
+    /// `selectTimeline`. A sequence placed inside another - a compound
+    /// clip's inside - is a sub-timeline, not a timeline of its own:
+    /// showing it opens no tab (and takes out one an older build left),
+    /// so going back is the breadcrumb's, not a tab switch. The inside
+    /// is the same sequence the compound clip nests, so edits made
+    /// there are the parent's edits, not a copy's.
     pub(crate) fn select_timeline(&mut self, sequence: SequenceId) -> Result<(), CommandError> {
         if !self.d.sequences.contains(sequence) {
             return Ok(());
         }
         self.d.view.showing = Some(sequence);
-        if !self.d.view.tabs.contains(&sequence) {
+        if self.parent_sequence(sequence).is_some() {
+            self.d.view.tabs.retain(|tab| *tab != sequence);
+        } else if !self.d.view.tabs.contains(&sequence) {
             self.d.view.tabs.push(sequence);
         }
         Ok(())

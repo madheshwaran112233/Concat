@@ -908,25 +908,150 @@ pub fn package_stamp(dir: &Path) -> u64 {
         files.sort();
         files.hash(&mut hasher);
     }
+    // A misplaced package - an `effect.toml.txt`, a shader with no
+    // manifest - is worth a reload too, so its arrival is said
+    // rather than silently ignored until the next restart.
+    for error in misplaced_packages(dir) {
+        error.to_string().hash(&mut hasher);
+    }
     // Never the "missing" value by accident.
     hasher.finish().max(1)
 }
 
-/// The package folders directly under `dir`, sorted: every folder with an
-/// `effect.toml` in it. Anything else there is left alone, so a stray file
-/// or a folder of notes beside the packages costs nothing.
+/// The package folders under `dir`, sorted: every folder with an
+/// `effect.toml` in it, directly under `dir` or one folder deeper.
+/// The extra level is the shape an unzipped download or a hand-made
+/// folder so often arrives in - `effects/my.warm/my.warm/effect.toml`,
+/// `effects/packages/my.warm/effect.toml` - which used to be passed
+/// over in silence, so a package put in the right place still
+/// showed nowhere. Anything else there is left alone, so a stray
+/// file or a folder of notes beside the packages costs nothing;
+/// what looks like a package put together wrong is reported by
+/// [`misplaced_packages`] instead.
 pub fn package_folders(dir: &Path) -> Result<Vec<PathBuf>, Error> {
     let entries = std::fs::read_dir(dir).map_err(|error| Error::Io {
         path: dir.to_path_buf(),
         message: error.to_string(),
     })?;
-    let mut folders: Vec<PathBuf> = entries
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        if path.join("effect.toml").is_file() {
+            folders.push(path);
+            continue;
+        }
+        if let Ok(inner) = std::fs::read_dir(&path) {
+            for inner in inner.filter_map(Result::ok) {
+                let inner = inner.path();
+                if inner.is_dir() && inner.join("effect.toml").is_file() {
+                    folders.push(inner);
+                }
+            }
+        }
+    }
+    folders.sort();
+    folders.dedup();
+    Ok(folders)
+}
+
+/// What under `dir` looks like a package put together wrong, one
+/// error each, in words that say how to fix it: a manifest loose in
+/// the effects folder itself, a folder whose manifest Windows
+/// saved as `effect.toml.txt`, a shader with no manifest beside it.
+/// These used to be ignored without a word, which is
+/// indistinguishable from the folder not being read at all. A
+/// folder of notes, a stray text file and a nested package (which
+/// [`package_folders`] loads) are none of these.
+fn misplaced_packages(dir: &Path) -> Vec<Error> {
+    let mut errors = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return errors;
+    };
+    let mut entries: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.join("effect.toml").is_file())
         .collect();
-    folders.sort();
-    Ok(folders)
+    entries.sort();
+    for path in entries {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if path.is_file() {
+            if name.eq_ignore_ascii_case("effect.toml") || name.eq_ignore_ascii_case("effect.wgsl")
+            {
+                errors.push(Error::Invalid {
+                    id: name.clone(),
+                    message: format!(
+                        "`{}` sits directly in the effects folder: each package needs a                          folder of its own there, with `effect.toml` and `effect.wgsl`                          inside it",
+                        path.display()
+                    ),
+                });
+            }
+            continue;
+        }
+        if !path.is_dir() || path.join("effect.toml").is_file() {
+            continue;
+        }
+        // A nested package loads; it is not misplaced.
+        let nested = std::fs::read_dir(&path).is_ok_and(|inner| {
+            inner
+                .filter_map(Result::ok)
+                .any(|inner| inner.path().join("effect.toml").is_file())
+        });
+        if nested {
+            continue;
+        }
+        let Ok(inner) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        let inner: Vec<PathBuf> = inner
+            .filter_map(Result::ok)
+            .map(|inner| inner.path())
+            .collect();
+        // A manifest under the wrong name is the whole story; the
+        // shader beside it is not a second complaint.
+        let manifest_misnamed = inner.iter().any(|inner| {
+            inner.file_name().is_some_and(|name| {
+                let lower = name.to_string_lossy().to_lowercase();
+                lower == "effect.toml.txt" || lower == "effect.toml"
+            })
+        });
+        for inner in inner {
+            let inner_name = inner
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let lower = inner_name.to_lowercase();
+            if lower == "effect.toml.txt" || lower == "effect.wgsl.txt" {
+                errors.push(Error::Invalid {
+                    id: name.clone(),
+                    message: format!(
+                        "`{}` has an extra `.txt`: rename it to `{}`",
+                        inner.display(),
+                        &lower[..lower.len() - ".txt".len()]
+                    ),
+                });
+            } else if lower == "effect.toml" && inner_name != "effect.toml" {
+                errors.push(Error::Invalid {
+                    id: name.clone(),
+                    message: format!("`{}` must be named exactly `effect.toml`", inner.display()),
+                });
+            } else if lower == "effect.wgsl" && !manifest_misnamed {
+                errors.push(Error::Invalid {
+                    id: name.clone(),
+                    message: format!(
+                        "`{}` has a shader but no `effect.toml` beside it",
+                        path.display()
+                    ),
+                });
+            }
+        }
+    }
+    errors
 }
 
 /// A path as one FFmpeg option value: single-quoted, with the quote
@@ -999,11 +1124,19 @@ impl Catalogue {
         vet: &mut dyn FnMut(&Package) -> Result<(), String>,
     ) -> Vec<Error> {
         let mut catalogue = Catalogue::compiled_in();
-        let mut errors = if dir.is_dir() {
-            catalogue.load_dir(dir)
-        } else {
-            Vec::new()
-        };
+        // The folder is made if it is not there: it is where a
+        // person is told to drop packages, so it has to exist to be
+        // found, and a missing one is not a load error.
+        let mut errors = Vec::new();
+        if let Err(error) = std::fs::create_dir_all(dir) {
+            errors.push(Error::Io {
+                path: dir.to_path_buf(),
+                message: error.to_string(),
+            });
+        }
+        if dir.is_dir() {
+            errors.extend(catalogue.load_dir(dir));
+        }
         let refused: Vec<(String, String)> = catalogue
             .packages
             .iter()
@@ -1033,6 +1166,15 @@ impl Catalogue {
 
     /// The packages compiled into the binary, and nothing else.
     fn compiled_in() -> Catalogue {
+        // Parsed and validated once per process: install() runs at
+        // startup and after every custom-package import, and re-parsing
+        // all 271 built-in manifests each time was pure repeated work.
+        // Cloning the parsed catalogue is far cheaper than TOML parsing
+        // plus shader validation.
+        static BUILT: std::sync::OnceLock<Catalogue> = std::sync::OnceLock::new();
+        if let Some(built) = BUILT.get() {
+            return built.clone();
+        }
         let mut catalogue = Catalogue::new();
         for (folder, manifest, fixtures, shader) in crate::builtins::BUILTIN_SOURCES {
             let package = Package::from_sources(manifest, *fixtures, *shader)
@@ -1047,6 +1189,7 @@ impl Catalogue {
                 .unwrap_or_else(|error| panic!("built-in package {folder}: {error}"));
         }
         catalogue.sort();
+        let _ = BUILT.set(catalogue.clone());
         catalogue
     }
 
@@ -1118,14 +1261,16 @@ impl Catalogue {
         Ok(())
     }
 
-    /// Loads every package folder directly under `dir`. A folder that fails
-    /// is reported and skipped; the rest still load.
+    /// Loads every package folder under `dir` (see
+    /// [`package_folders`]). A folder that fails is reported and
+    /// skipped; the rest still load. What looks like a package put
+    /// together wrong is reported too, rather than passed over.
     pub fn load_dir(&mut self, dir: &Path) -> Vec<Error> {
         let folders = match package_folders(dir) {
             Ok(folders) => folders,
             Err(error) => return vec![error],
         };
-        let mut errors = Vec::new();
+        let mut errors = misplaced_packages(dir);
         for folder in folders {
             match Package::from_folder(&folder).and_then(|p| self.add(p)) {
                 Ok(()) => {}
@@ -1556,6 +1701,46 @@ mod tests {
                 .expect("there")
                 .matches_category("Party & Club")
         );
+    }
+
+    /// Every transition package that ships is in the catalogue the
+    /// Transitions page lists, the newer shelves among them, and a
+    /// transition answers to the reserved speed and turn keys.
+    #[test]
+    fn every_transition_is_listed() {
+        let catalogue = Catalogue::compiled_in();
+        let transitions: Vec<&str> = catalogue
+            .of_kind(Kind::Transition)
+            .map(|package| package.id())
+            .collect();
+        assert!(
+            transitions.len() >= 85,
+            "only {} transitions listed",
+            transitions.len()
+        );
+        for id in [
+            "concat.barn-door",
+            "concat.cross-dissolve",
+            "concat.page-curl",
+            "concat.heart-transition",
+            "concat.wedding-bokeh",
+            "concat.warp-zoom",
+        ] {
+            assert!(transitions.contains(&id), "{id} not listed");
+        }
+        let plain = catalogue
+            .transition_pass("concat.barn-door", &BTreeMap::new(), 0.5)
+            .expect("a transition pass");
+        assert!((plain.progress - 0.5).abs() < 1e-6);
+        assert_eq!(plain.turn, 0.0);
+        let mut set = BTreeMap::new();
+        set.insert(TRANSITION_SPEED.to_owned(), 2.0);
+        set.insert(TRANSITION_TURN.to_owned(), 1.0);
+        let fast = catalogue
+            .transition_pass("concat.barn-door", &set, 0.25)
+            .expect("a transition pass");
+        assert!((fast.progress - 0.5).abs() < 1e-6, "speed curves progress");
+        assert_eq!(fast.turn, 1.0);
     }
 
     /// A chain reads the frame and its own table and no other file.
