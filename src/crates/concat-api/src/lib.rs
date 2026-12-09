@@ -1625,6 +1625,10 @@ impl Api {
             reference: None,
             text,
             speed: speed.unwrap_or(1.0),
+            emotion_strength: 1.0,
+            emotion: String::new(),
+            stability: 0.5,
+            similarity: 0.7,
             project: project.clone(),
         };
         let started = Started {
