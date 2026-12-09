@@ -1092,7 +1092,6 @@
   "studio.stabilize": "ייצוב: {0}",
   "studio.stabilizeSkipped": "Concat נסגר בזמן מדידת הרעידות של קליפ, ולכן הייצוב שלו מדולג והפרויקט נפתח. כבו והפעילו שוב את הייצוב כדי לנסות שוב.",
   "studio.stereo": "סטריאו",
-  "studio.stillHasNoSound": "לתמונה סטטית אין צליל לסנן",
   "studio.templateNoLongerAvailable": "התבנית הזו כבר לא זמינה.",
   "studio.templateSlotWrongKind": "הקובץ שנבחר אינו מהסוג המתאים למשבצת „{0}”.",
   "studio.textToSpeech": "המרת טקסט לדיבור…",

@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Stabiliser : {0}",
   "studio.stabilizeSkipped": "Concat s'est fermé pendant la mesure des tremblements d'un clip : sa stabilisation est ignorée et le projet s'ouvre. Désactivez puis réactivez Stabiliser pour réessayer.",
   "studio.stereo": "stereo",
-  "studio.stillHasNoSound": "Une image fixe n'a pas de son à filtrer",
   "studio.templateNoLongerAvailable": "Ce modèle n’est plus disponible.",
   "studio.templateSlotWrongKind": "Le fichier choisi n’est pas du bon type pour l’emplacement « {0} ».",
   "studio.textToSpeech": "Synthèse vocale…",

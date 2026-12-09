@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Stabiliziraj: {0}",
   "studio.stabilizeSkipped": "Concat se zatvorio dok je mjerio podrhtavanje isječka, pa se njegova stabilizacija preskače i projekt se otvara. Isključi pa ponovno uključi Stabiliziraj za novi pokušaj.",
   "studio.stereo": "stereo",
-  "studio.stillHasNoSound": "Fotografija nema zvuka za filtriranje",
   "studio.templateNoLongerAvailable": "Taj predložak više nije dostupan.",
   "studio.templateSlotWrongKind": "Odabrana datoteka nije prave vrste za mjesto „{0}”.",
   "studio.textToSpeech": "Tekst u govor…",
