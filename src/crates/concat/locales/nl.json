@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Stabiliseren: {0}",
   "studio.stabilizeSkipped": "Concat sloot tijdens het meten van het schudden van een clip, dus de stabilisatie ervan wordt overgeslagen en het project opent. Zet Stabiliseren uit en weer aan om het opnieuw te proberen.",
   "studio.stereo": "stereo",
-  "studio.stillHasNoSound": "Een stilstaand beeld heeft geen geluid om te filteren",
   "studio.templateNoLongerAvailable": "Dat sjabloon is niet meer beschikbaar.",
   "studio.templateSlotWrongKind": "Het gekozen bestand is niet van de juiste soort voor de plek ‘{0}’.",
   "studio.textToSpeech": "Tekst naar spraak…",

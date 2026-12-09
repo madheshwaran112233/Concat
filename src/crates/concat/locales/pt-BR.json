@@ -1092,7 +1092,6 @@
   "studio.stabilize": "Estabilizar: {0}",
   "studio.stabilizeSkipped": "O Concat fechou enquanto media o tremor de um clipe, então a estabilização dele é ignorada e o projeto abre. Desative e ative Estabilizar de novo para tentar outra vez.",
   "studio.stereo": "estéreo",
-  "studio.stillHasNoSound": "Uma imagem estática não tem som para filtrar",
   "studio.templateNoLongerAvailable": "Esse modelo não está mais disponível.",
   "studio.templateSlotWrongKind": "O arquivo escolhido não é do tipo certo para o espaço “{0}”.",
   "studio.textToSpeech": "Texto para fala…",
