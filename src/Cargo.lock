@@ -1170,6 +1170,7 @@ dependencies = [
  "concat-vision",
  "concat-worker",
  "dirs",
+ "flate2",
  "image",
  "libc",
  "log",
