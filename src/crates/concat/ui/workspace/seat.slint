@@ -195,6 +195,13 @@ export component Seat inherits Rectangle {
             apply-user-media(kind, id, label) => {
                 Editor.library-apply-user-media(kind, id, label);
             }
+            import-user-media => { Editor.library-import-user-media(); }
+            import-user-media-folder => {
+                Editor.library-import-user-media-folder();
+            }
+            user-search-changed(text) => {
+                Editor.library-user-search-changed(text);
+            }
         }
 
     if root.kind == PaneKind.preview: PreviewPane {
@@ -345,6 +352,7 @@ export component Seat inherits Rectangle {
             transition-reset => { Editor.transition-reset(); }
             transition-duration-set(seconds) => { Editor.transition-duration-set(seconds); }
             transition-param-set(key, value) => { Editor.transition-param-set(key, value); }
+            transition-save-preset => { Editor.transition-save-preset(); }
 
             project-name: Editor.project-name;
             project-folder: Editor.project-folder;
@@ -453,6 +461,8 @@ export component Seat inherits Rectangle {
 
             tabs: Editor.timeline-tabs;
             current-tab: Editor.timeline-current-tab;
+            compound-path: Editor.compound-path;
+            compound-back-to(index) => { Editor.compound-back-to(index); }
             tracks: Editor.tracks;
             clips: Editor.clips;
             key-marks: Editor.key-marks;
@@ -513,6 +523,8 @@ export component Seat inherits Rectangle {
             speak => { Editor.speak(); }
             record-voiceover => { Editor.record-voiceover(); }
             add-track(bottom) => { Editor.add-track(bottom); }
+            remove-empty-tracks => { Editor.remove-empty-tracks(); }
+            clip-double-clicked(id) => { Editor.clip-double-clicked(id); }
             zoom-to-fit(width) => { Editor.zoom-to-fit(width); }
             zoom(factor, anchor) => { Editor.zoom(factor, anchor); }
             lanes-resized(width) => { Editor.lanes-resized(width); }

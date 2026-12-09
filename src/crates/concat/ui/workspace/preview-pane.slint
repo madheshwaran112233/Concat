@@ -714,7 +714,11 @@ component StageOverlay inherits Rectangle {
         y: 0;
         width: root.width;
         height: root.height;
-        if entry.selected && !root.picking: StageItem {
+        // A treatment layer is on the stage for its mask alone: it
+        // has no picture to box or turn, so no transform grips.
+        if entry.selected && !root.picking
+            && entry.kind != ClipKind.filter && entry.kind != ClipKind.effect
+            && entry.kind != ClipKind.adjustment: StageItem {
             x: 0;
             y: 0;
             width: parent.width;

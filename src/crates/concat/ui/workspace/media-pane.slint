@@ -895,6 +895,9 @@ component MediaGrid inherits Rectangle {
 struct CatalogueItemData {
     id: string,
     label: string,
+    /// What it does, as its manifest or preset kind says: the card's
+    /// hover tip, so two packages of one name can be told apart.
+    description: string,
     /// False keeps the card browsable with a "Soon" badge, the honest version
     /// of a disabled control, for anything listed before the engine can do
     /// it.
@@ -1036,6 +1039,11 @@ component CatalogueCard inherits Rectangle {
                         Theme.accent-soft 50%,
                         transparent 75%,
                         transparent 100%);
+                }
+
+                if root.item.description != "": Tip {
+                    text: root.item.description;
+                    active: card.has-hover;
                 }
 
                 if !root.item.enabled: Rectangle {
@@ -1242,10 +1250,12 @@ export component ShelfGrid inherits Rectangle {
         item: {
             id: entry.id,
             label: entry.name,
+            description: entry.description,
             enabled: true,
             art: entry.art,
             glyph: !root.payload-from-entry ? root.glyph
-                : entry.kind == "transition" ? Glyph.transition
+                : entry.kind == "transition" || entry.kind == "transition-preset"
+                    ? Glyph.transition
                 : entry.kind == "audio" ? Glyph.waveform
                 : entry.kind == "clip-preset" ? Glyph.slot
                 : entry.kind == "effect-preset" || entry.kind == "effect-sound-preset"
@@ -1254,7 +1264,9 @@ export component ShelfGrid inherits Rectangle {
         };
         compact: root.compact;
         payload: root.payload-from-entry
-            ? (entry.kind == "transition" ? "transition:\{entry.id}:\{entry.name}"
+            ? (entry.kind == "transition-preset"
+                    ? "transition-preset:\{entry.id}:\{entry.name}"
+                : entry.kind == "transition" ? "transition:\{entry.id}:\{entry.name}"
                 : entry.kind == "audio" ? "audio-filter:\{entry.id}:\{entry.name}"
                 : entry.kind == "effect" || entry.kind == "filter"
                     || entry.kind == "generator"
@@ -1300,6 +1312,7 @@ component AdjustmentShelf inherits Rectangle {
         item: {
             id: "concat.adjust",
             label: I18n.t("mediaPane.adjustmentLayer"),
+            description: "",
             enabled: true,
             art: root.art,
             glyph: Glyph.sun,
@@ -1709,6 +1722,11 @@ export component MediaPane inherits Rectangle {
     in property <int> user-category;
     callback user-category-changed(index: int);
     callback apply-user-media(kind: string, id: string, label: string);
+    /// User Media: add packages or presets from files (.zip, preset
+    /// .json, effect.toml) or from a package folder.
+    callback import-user-media();
+    callback import-user-media-folder();
+    callback user-search-changed(text: string);
 
     /// The corner button: show something else in this pane's seat.
     callback pane-picked(kind: PaneKind);
@@ -2360,35 +2378,11 @@ export component MediaPane inherits Rectangle {
                         }
                         if root.user-open: CategoryRow {
                             height: 24px;
-                            label: I18n.t("mediaPane.effectPresets");
+                            label: I18n.t("mediaPane.clipPresets");
                             count: root.user-media-counts.length > 3
                                 ? root.user-media-counts[3] : -1;
                             current: root.user-category == 3;
                             clicked => { root.user-category-changed(3); }
-                        }
-                        if root.user-open: CategoryRow {
-                            height: 24px;
-                            label: I18n.t("mediaPane.effectsSoundPresets");
-                            count: root.user-media-counts.length > 4
-                                ? root.user-media-counts[4] : -1;
-                            current: root.user-category == 4;
-                            clicked => { root.user-category-changed(4); }
-                        }
-                        if root.user-open: CategoryRow {
-                            height: 24px;
-                            label: I18n.t("mediaPane.clipPresets");
-                            count: root.user-media-counts.length > 5
-                                ? root.user-media-counts[5] : -1;
-                            current: root.user-category == 5;
-                            clicked => { root.user-category-changed(5); }
-                        }
-                        if root.user-open: CategoryRow {
-                            height: 24px;
-                            label: I18n.t("mediaPane.voiceEffects");
-                            count: root.user-media-counts.length > 6
-                                ? root.user-media-counts[6] : -1;
-                            current: root.user-category == 6;
-                            clicked => { root.user-category-changed(6); }
                         }
                     }
 
@@ -2661,6 +2655,10 @@ export component MediaPane inherits Rectangle {
                     ShelfGrid {
                         entries: root.catalogue-transitions;
                         glyph: Glyph.transition;
+                        // Name-only cards, as sound's are: with every
+                        // transition listed the tall tiles buried the
+                        // newer ones screens below the first few.
+                        compact: true;
                         // A card drags onto the timeline as a transition
                         // clip (#621); a click lays one on the selected
                         // cut, or at the playhead. No audition overlay.
@@ -2801,10 +2799,37 @@ export component MediaPane inherits Rectangle {
                 // A package card behaves as it does on its own page; a
                 // preset card lays over the selection or inserts at the
                 // playhead, as its kind says.
-                if root.tab == 10 && root.user-media.length > 0: VerticalLayout {
+                if root.tab == 10: VerticalLayout {
                     padding: 8px;
+                    spacing: 8px;
 
-                    ShelfGrid {
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ImportButton {
+                            horizontal-stretch: 1;
+                            label: I18n.t("mediaPane.addImport");
+                            clicked => { root.import-user-media(); }
+                        }
+                        ImportButton {
+                            horizontal-stretch: 1;
+                            label: I18n.t("mediaPane.importFolder");
+                            glyph: Glyph.folder;
+                            clicked => { root.import-user-media-folder(); }
+                        }
+                    }
+                    SearchField {
+                        height: Theme.h + 6px;
+                        placeholder: I18n.t("mediaPane.searchUserMedia");
+                        edited(text) => { root.user-search-changed(text); }
+                    }
+                    Text {
+                        text: I18n.t("mediaPane.userMediaImportHint");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                    }
+
+                    if root.user-media.length > 0: ShelfGrid {
                         entries: root.user-media;
                         payload-from-entry: true;
                         auditioning: root.audition;

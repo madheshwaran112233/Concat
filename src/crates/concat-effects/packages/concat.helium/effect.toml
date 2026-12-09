@@ -21,4 +21,6 @@ unit = "st"
 let = [
   "ratio = pow(2, pitch / 12)",
 ]
-chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(1 / ratio, 8)},highpass=f=200,equalizer=f=5200:t=q:w=0.8:g=3,alimiter=limit=0.94:attack=5:release=60"
+# Two atempo stages: at the top of the pitch range one stage would
+# ask for 0.445, under FFmpeg's 0.5 floor, and the whole graph fails.
+chain = "aresample=48000,asetrate={fixed(48000 * ratio, 6)},aresample=48000,atempo={fixed(sqrt(1 / ratio), 8)},atempo={fixed(sqrt(1 / ratio), 8)},highpass=f=200,equalizer=f=5200:t=q:w=0.8:g=3,alimiter=limit=0.94:attack=5:release=60"

@@ -5,7 +5,7 @@ import { Theme } from "../theme/theme.slint";
 import { Pane } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 import { I18n } from "../i18n.slint";
-import { Glyph } from "../icons.slint";
+import { Glyph, Icon } from "../icons.slint";
 import { Editor } from "../editor.slint";
 import { ContextMenu, MenuItemData, MenuMetrics, MenuRow } from "../primitives/context-menu.slint";
 import { HairlineSplitter } from "splitter.slint";
@@ -29,6 +29,10 @@ export component TimelinePane inherits Rectangle {
     // ── the tabs ─────────────────────────────────────────────────────────
     in property <[TimelineTabData]> tabs;
     in property <int> current-tab;
+
+    /// The breadcrumb over a compound clip's inside; see Editor.
+    in property <[string]> compound-path;
+    callback compound-back-to(index: int);
 
     callback tab-selected(index: int);
     callback tab-renamed(index: int, name: string);
@@ -131,6 +135,8 @@ export component TimelinePane inherits Rectangle {
     callback speak();
     callback record-voiceover();
     callback add-track(bottom: bool);
+    callback remove-empty-tracks();
+    callback clip-double-clicked(id: string);
     callback zoom-to-fit(width: length);
     callback zoom(factor: float, anchor-seconds: float);
     callback lanes-resized(width: float);
@@ -439,6 +445,96 @@ export component TimelinePane inherits Rectangle {
             }
         }
 
+        // Inside a compound clip: where this sub-timeline sits, and
+        // the way back. The ancestors are the buttons; the last name
+        // is where the edit is. No row at all on a timeline of its
+        // own, where the tabs already say where the edit is.
+        if root.compound-path.length > 1: Rectangle {
+            height: 28px;
+            background: Theme.panel;
+
+            Rectangle {
+                x: 0;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.line;
+            }
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 2px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: Theme.r-sm;
+                        background: back-touch.has-hover ? Theme.field : Colors.transparent;
+
+                        Icon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            glyph: Glyph.chevron-left;
+                            size: 14px;
+                            tint: Theme.fg;
+                        }
+
+                        back-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.compound-back-to(root.compound-path.length - 2);
+                            }
+                        }
+                    }
+                }
+
+                for name[index] in root.compound-path: HorizontalLayout {
+                    spacing: 2px;
+
+                    if index > 0: VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            glyph: Glyph.chevron-right;
+                            size: 11px;
+                            tint: Theme.fg-dim;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: Math.min(168px, seg.preferred-width + 12px);
+                            height: 22px;
+                            border-radius: Theme.r-sm;
+                            background: index < root.compound-path.length - 1
+                                && seg-touch.has-hover ? Theme.field : Colors.transparent;
+
+                            seg := Text {
+                                x: 6px;
+                                y: (parent.height - self.height) / 2;
+                                width: parent.width - 12px;
+                                text: name;
+                                color: index == root.compound-path.length - 1
+                                    ? Theme.fg : Theme.fg-muted;
+                                font-size: Theme.fs;
+                                overflow: elide;
+                            }
+
+                            seg-touch := TouchArea {
+                                enabled: index < root.compound-path.length - 1;
+                                mouse-cursor: pointer;
+                                clicked => { root.compound-back-to(index); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         tray := TimelineTray {
             tool: root.tool;
             snap: root.snap;
@@ -501,6 +597,7 @@ export component TimelinePane inherits Rectangle {
             speak => { root.speak(); }
             record-voiceover => { root.record-voiceover(); }
             add-track(bottom) => { root.add-track(bottom); }
+            remove-empty-tracks => { root.remove-empty-tracks(); }
             fit => { root.zoom-to-fit(lanes.width); }
             // No anchor from a button: a wheel zooms about the pointer and a
             // press zooms about the view, since a press has no pointer to
@@ -580,6 +677,7 @@ export component TimelinePane inherits Rectangle {
                 hover-ended => { root.hover-ended(); }
                 floor-pressed => { root.floor-pressed(); }
                 clip-pressed(id, additive, edge) => { root.clip-pressed(id, additive, edge); }
+                clip-double-clicked(id) => { root.clip-double-clicked(id); }
                 clip-split(id, seconds) => { root.clip-split(id, seconds); }
                 clip-volume(id, gain) => { root.clip-volume(id, gain); }
                 clip-fade(id, out, seconds) => { root.clip-fade(id, out, seconds); }

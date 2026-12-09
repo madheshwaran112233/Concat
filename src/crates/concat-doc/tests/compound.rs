@@ -183,3 +183,123 @@ fn compound_inside_compound_and_refusals() {
     assert!(matches!(refused, Err(CommandError::Refused(_))));
     assert_eq!(m(&h), &before);
 }
+
+#[test]
+fn opening_a_compound_is_a_sub_timeline_not_a_new_tab() {
+    let mut h = project();
+    let media: MediaId = created(&exec(
+        &mut h,
+        Command::AddMedia {
+            media: video("a.mp4", 4.0),
+        },
+    ));
+    let clip = clip_at(&mut h, media, 0.0);
+    let parent = m(&h).view.showing.unwrap();
+    let tabs = m(&h).view.tabs.clone();
+    let nest: ItemId = created(&exec(
+        &mut h,
+        Command::MakeCompoundClip { items: vec![clip] },
+    ));
+    let Content::Nest(nested) = &m(&h).items.get(nest).unwrap().content else {
+        panic!("the compound clip nests a sequence");
+    };
+    let inner = nested.sequence;
+
+    // Opening the inside shows it without a tab of its own, even if an
+    // older build left one there.
+    exec(&mut h, Command::SelectTimeline { sequence: inner });
+    assert_eq!(m(&h).view.showing, Some(inner));
+    assert_eq!(m(&h).view.tabs, tabs, "no new timeline tab");
+
+    // An edit inside is an edit of the sequence the parent nests, so
+    // the parent shows it: the clip is the same item, moved.
+    exec(
+        &mut h,
+        Command::MoveClips {
+            moves: vec![concat_doc::commands::ClipMove {
+                item: clip,
+                lane: None,
+                start: secs(1.0),
+            }],
+        },
+    );
+    assert_eq!(m(&h).items.get(clip).unwrap().start, secs(1.0));
+    let Content::Nest(nested) = &m(&h).items.get(nest).unwrap().content else {
+        panic!("the compound clip still nests a sequence");
+    };
+    assert_eq!(nested.sequence, inner);
+
+    // Going back shows the parent, in its tab as before.
+    exec(&mut h, Command::SelectTimeline { sequence: parent });
+    assert_eq!(m(&h).view.showing, Some(parent));
+    assert_eq!(m(&h).view.tabs, tabs);
+}
+
+#[test]
+fn removing_the_parent_timeline_moves_showing_out_of_the_compound() {
+    let mut h = project();
+    let media: MediaId = created(&exec(
+        &mut h,
+        Command::AddMedia {
+            media: video("a.mp4", 4.0),
+        },
+    ));
+    let clip = clip_at(&mut h, media, 0.0);
+    let parent = m(&h).view.showing.unwrap();
+    let nest: ItemId = created(&exec(
+        &mut h,
+        Command::MakeCompoundClip { items: vec![clip] },
+    ));
+    let Content::Nest(nested) = &m(&h).items.get(nest).unwrap().content else {
+        panic!("the compound clip nests a sequence");
+    };
+    let inner = nested.sequence;
+    let other: SequenceId = created(&exec(&mut h, Command::AddTimeline));
+    exec(&mut h, Command::SelectTimeline { sequence: inner });
+    assert_eq!(m(&h).view.showing, Some(inner));
+    // The parent goes: showing moves to a remaining timeline rather
+    // than staying inside a compound clip that no longer exists.
+    exec(&mut h, Command::RemoveTimeline { sequence: parent });
+    assert_ne!(m(&h).view.showing, Some(inner));
+    assert_eq!(m(&h).view.showing, Some(other));
+}
+
+#[test]
+fn removing_empty_tracks_in_a_batch_is_one_undo_step() {
+    // The shape Studio::remove_empty_tracks applies: every empty lane
+    // but the main one, in one Batch.
+    let mut h = project();
+    let lanes: Vec<concat_doc::model::LaneId> = m(&h)
+        .lanes
+        .index()
+        .of(m(&h).view.showing.unwrap())
+        .map(|(id, _)| id)
+        .collect();
+    assert!(lanes.len() > 1, "a new timeline starts with spare lanes");
+    let steps = h.undo_len();
+    exec(
+        &mut h,
+        Command::Batch {
+            commands: lanes[1..]
+                .iter()
+                .map(|lane| Command::RemoveTrack { lane: *lane })
+                .collect(),
+        },
+    );
+    let left: Vec<_> = m(&h)
+        .lanes
+        .index()
+        .of(m(&h).view.showing.unwrap())
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(left, vec![lanes[0]], "only the main lane is left");
+    assert_eq!(h.undo_len(), steps + 1, "one step for the whole sweep");
+    h.undo().unwrap();
+    let back: Vec<_> = m(&h)
+        .lanes
+        .index()
+        .of(m(&h).view.showing.unwrap())
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(back, lanes, "one undo brings every lane back");
+}
