@@ -109,6 +109,22 @@ impl AppDirs {
         self.config.join("effects")
     }
 
+    /// [`AppDirs::effects`], made if it is not there yet: the folder
+    /// a person drops custom packages into has to exist for them to
+    /// find it - on Windows, `%APPDATA%\app.concat.editor\effects`.
+    /// A folder that cannot be made is reported and the path handed
+    /// back anyway, so the loader's own error names it too.
+    pub fn ensure_effects(&self) -> PathBuf {
+        let dir = self.effects();
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            log::warn!(
+                "effects: could not create the custom packages folder {}: {error}",
+                dir.display()
+            );
+        }
+        dir
+    }
+
     /// The caption styles the user installed, each in a folder of its
     /// own holding its `caption.toml`; see `caption_styles`.
     pub fn caption_styles(&self) -> PathBuf {
@@ -305,6 +321,25 @@ mod tests {
             .join("Application Support")
             .join(IDENTIFIER);
         assert_eq!((&mac.config, &mac.data), (&support, &support));
+    }
+
+    /// The effects folder is made on asking, under the config
+    /// directory - `%APPDATA%\app.concat.editor\effects` on Windows -
+    /// so it is there to drop packages into.
+    #[test]
+    fn the_effects_folder_is_created_under_config() {
+        let root = std::env::temp_dir().join(format!("concat-effects-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = AppDirs {
+            config: root.join(IDENTIFIER),
+            data: root.join("data"),
+        };
+        let effects = dirs.ensure_effects();
+        assert_eq!(effects, root.join(IDENTIFIER).join("effects"));
+        assert!(effects.is_dir());
+        // Asking again is harmless.
+        assert_eq!(dirs.ensure_effects(), effects);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A folder under the former identifier moves to the new name with

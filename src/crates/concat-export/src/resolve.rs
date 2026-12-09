@@ -158,9 +158,9 @@ pub(crate) struct BuiltTimeline {
     /// The clip whose cutout is drawn tinted rather than cut, if one is.
     pub(crate) highlight: Option<ClipId>,
     /// The layers: treatments over the stack, by span.
-    pub(crate) treatments: Vec<Treatment>,
+    pub(crate) treatments: Arc<Vec<Treatment>>,
     /// The packaged transitions over cuts, resolved before the timeline.
-    pub(crate) transitions: Vec<TransitionSpan>,
+    pub(crate) transitions: Arc<Vec<TransitionSpan>>,
     /// The clips whose background a mask takes away.
     pub(crate) cutouts: HashMap<ClipId, CutoutJob>,
     /// What fills the frame behind each picture that has a background; see
@@ -438,8 +438,8 @@ pub(crate) fn build_timeline(
         stills,
         decode_sizes,
         tracks: tracks_of,
-        treatments,
-        transitions,
+        treatments: Arc::new(treatments),
+        transitions: Arc::new(transitions),
         geometry,
         shapes,
         ranges,

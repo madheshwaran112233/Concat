@@ -492,6 +492,12 @@ impl Monitor {
         std::thread::Builder::new()
             .name("concat shader warm-up".to_owned())
             .spawn(move || {
+                // Let startup and the first seconds of playback have the
+                // machine: with 271 packages this warm-up is minutes of
+                // compiler work, and half the cores at once made the
+                // monitor stutter while it ran. Two threads after a short
+                // delay still beats the first use of most effects.
+                std::thread::sleep(std::time::Duration::from_secs(8));
                 let begun = std::time::Instant::now();
                 let catalogue = concat_effects::Catalogue::builtin();
                 let passes: Vec<concat_core::shader::ShaderPass> = catalogue
@@ -519,7 +525,7 @@ impl Monitor {
                 };
                 let (forge, wanted) = forge;
                 let threads = std::thread::available_parallelism()
-                    .map_or(1, |cores| (cores.get() / 2).max(1))
+                    .map_or(1, |cores| (cores.get() / 4).clamp(1, 2))
                     .min(wanted.len().max(1));
                 let next = std::sync::atomic::AtomicUsize::new(0);
                 std::thread::scope(|scope| {
