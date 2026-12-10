@@ -93,6 +93,9 @@ import {
     ClipTextField,
     DropData,
     Keyframes,
+    MarkerData,
+    Markers,
+    Reframe,
     SelectedClipData,
     SelectedTransitionData,
     StageGuideData,
@@ -158,6 +161,9 @@ export {
     ClipTextField,
     DropData,
     Keyframes,
+    MarkerData,
+    Markers,
+    Reframe,
     KeyEditor,
     KeyMarkData,
     KeyRowData,
@@ -366,6 +372,7 @@ export component App inherits Window {
     in property <ExportData> export;
     in property <SettingsData> settings;
     in property <[ModelData]> transcribers;
+    in property <[ModelData]> vision-models;
     in property <[ModelData]> voices;
     in property <[string]> versions;
     in property <[string]> version-details;
@@ -384,6 +391,8 @@ export component App inherits Window {
     callback export-ten-bit-changed(on: bool);
     callback export-hdr-changed(on: bool);
     callback export-bitrate-changed(mbps: float);
+    callback export-platform-changed(index: int);
+    callback export-range-changed(index: int);
     callback export-start();
     callback export-cancel();
     callback export-reveal();
@@ -404,6 +413,10 @@ export component App inherits Window {
     callback settings-click-moves-playhead-changed(on: bool);
     callback settings-playhead-step-changed(index: int);
     callback settings-proxies-changed(on: bool);
+    callback settings-performance-changed(index: int);
+    callback settings-proxy-resolution-changed(index: int);
+    callback settings-proxy-import-changed(index: int);
+    callback settings-proxy-only-large-changed(on: bool);
     callback settings-remember-layout-changed(on: bool);
     callback settings-gpu-changed(on: bool);
     callback settings-magnetic-changed(on: bool);
@@ -464,6 +477,8 @@ export component App inherits Window {
     callback captions-cancel();
     callback captions-import-srt();
     callback captions-export-srt();
+    callback captions-translate-es();
+    callback captions-translate-hi();
 
     // Text to speech is the Speech global's (dialogs/speech.slint), which
     // the sheet below and the dock's pane both read.
@@ -854,6 +869,8 @@ export component App inherits Window {
             cancel => { root.captions-cancel(); }
             import-srt => { root.captions-import-srt(); }
             export-srt => { root.captions-export-srt(); }
+            translate-es => { root.captions-translate-es(); }
+            translate-hi => { root.captions-translate-hi(); }
         }
 
         SpeechDialog {
@@ -938,6 +955,8 @@ export component App inherits Window {
         ten-bit-changed(on) => { root.export-ten-bit-changed(on); }
         hdr-changed(on) => { root.export-hdr-changed(on); }
         bitrate-changed(mbps) => { root.export-bitrate-changed(mbps); }
+        platform-changed(index) => { root.export-platform-changed(index); }
+        range-changed(index) => { root.export-range-changed(index); }
         begin => { root.export-start(); }
         cancel => { root.export-cancel(); }
         reveal => { root.export-reveal(); }
@@ -955,6 +974,7 @@ export component App inherits Window {
         height: root.height - root.sheets-top;
         data: root.settings;
         transcribers: root.transcribers;
+        vision-models: root.vision-models;
         voices: root.voices;
         versions: root.versions;
         version-details: root.version-details;
@@ -984,6 +1004,10 @@ export component App inherits Window {
         click-moves-playhead-changed(on) => { root.settings-click-moves-playhead-changed(on); }
         playhead-step-changed(index) => { root.settings-playhead-step-changed(index); }
         proxies-changed(on) => { root.settings-proxies-changed(on); }
+        performance-changed(index) => { root.settings-performance-changed(index); }
+        proxy-resolution-changed(index) => { root.settings-proxy-resolution-changed(index); }
+        proxy-import-changed(index) => { root.settings-proxy-import-changed(index); }
+        proxy-only-large-changed(on) => { root.settings-proxy-only-large-changed(on); }
         remember-layout-changed(on) => { root.settings-remember-layout-changed(on); }
         gpu-changed(on) => { root.settings-gpu-changed(on); }
         magnetic-changed(on) => { root.settings-magnetic-changed(on); }
@@ -1082,6 +1106,11 @@ export component App inherits Window {
     in property <ConfirmData> confirm;
     callback confirm-accepted();
     callback confirm-dismissed();
+    callback confirm-proxy-resolution-changed(index: int);
+    callback confirm-proxy-remember-changed(index: int);
+    callback confirm-proxy-only-large-changed(on: bool);
+    callback confirm-silence-changed(threshold: float, minimum: float, padding: float);
+    callback confirm-version-chosen(index: int);
 
     ConfirmDialog {
         inset-top: root.safe-area-insets.top;
@@ -1095,6 +1124,13 @@ export component App inherits Window {
         data: root.confirm;
         confirmed => { root.confirm-accepted(); }
         dismissed => { root.confirm-dismissed(); }
+        proxy-resolution-changed(index) => { root.confirm-proxy-resolution-changed(index); }
+        proxy-remember-changed(index) => { root.confirm-proxy-remember-changed(index); }
+        proxy-only-large-changed(on) => { root.confirm-proxy-only-large-changed(on); }
+        silence-changed(threshold, minimum, padding) => {
+            root.confirm-silence-changed(threshold, minimum, padding);
+        }
+        version-chosen(index) => { root.confirm-version-chosen(index); }
     }
 
     // Over everything but the tooltips and the menus, the sheets included:

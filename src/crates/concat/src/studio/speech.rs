@@ -253,14 +253,20 @@ impl Studio {
         self.notify(&tf("studio.importedLutsFindThem", &[&imported]), false);
     }
 
-    pub fn save_template(&mut self) {
+    /// Saves the open project as a template under `name`; a blank name
+    /// falls back to the project's, as the menu entry always did.
+    pub fn save_template(&mut self, name: &str) {
         let Some(session) = self.session.as_ref() else {
             return;
         };
         let document = session.document();
         let settings = session.frame();
         let path = session.path().to_owned();
-        let name = format!("{} template", self.project_name);
+        let name = if name.trim().is_empty() {
+            format!("{} template", self.project_name)
+        } else {
+            name.trim().to_owned()
+        };
         let config = self.host.dirs.config.clone();
         spawn_long(
             move || templates::save(&config, &document, &settings, &path, &name),
@@ -272,6 +278,54 @@ impl Studio {
                 Err(error) => studio.notify(&error, true),
             },
         );
+    }
+
+    pub fn rename_template(&mut self, path: &str, name: &str) {
+        if name.trim().is_empty() {
+            self.notify(&t("studio.templateNeedsName"), true);
+            return;
+        }
+        match templates::rename(&self.host.dirs.config, path, name) {
+            Ok(info) => {
+                self.saved_templates = templates::list(&self.host.dirs.config);
+                self.template_posters.borrow_mut().remove(path);
+                self.notify(&tf("studio.renamedTemplate", &[&info.name]), false);
+            }
+            Err(error) => self.notify(&error, true),
+        }
+    }
+
+    /// Asks before deleting: the bundle goes for good.
+    pub fn delete_template(&mut self, path: &str) {
+        let name = self
+            .saved_templates
+            .iter()
+            .find(|template| template.path == path)
+            .map(|template| template.name.clone())
+            .unwrap_or_default();
+        self.confirm = Some(Confirm::DeleteTemplate {
+            path: path.to_owned(),
+            name,
+        });
+    }
+
+    /// A template's poster, decoded once and kept by bundle path.
+    pub(super) fn template_poster(
+        &self,
+        template: &concat_host::templates::TemplateInfo,
+    ) -> slint::Image {
+        if !template.has_poster {
+            return slint::Image::default();
+        }
+        if let Some(image) = self.template_posters.borrow().get(&template.path) {
+            return image.clone();
+        }
+        let poster = std::path::Path::new(&template.path).join("poster.jpg");
+        let image = crate::host::image_at(&poster).unwrap_or_default();
+        self.template_posters
+            .borrow_mut()
+            .insert(template.path.clone(), image.clone());
+        image
     }
 
     /// Whether a sheet covers the editor - Export, Settings, the project

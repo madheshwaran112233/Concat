@@ -1174,3 +1174,194 @@ pub(crate) fn times(scale: f32) -> String {
     let text = format!("{scale:.2}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
+
+impl Studio {
+    /// Auto-reframe the selected clip: find the person with the
+    /// compiled-in selfie model (offline, never a download), then one
+    /// Batch - the timeline's frame to the chosen aspect, the clip
+    /// scaled to cover it, and offset keys that keep the person
+    /// centred, plus the manual nudge. One undo takes it all back.
+    /// Nobody found is said plainly and the centre is used instead.
+    pub fn auto_reframe(&mut self) {
+        if self.reframe_running {
+            return;
+        }
+        let Some(id) = self.selection.first().cloned() else {
+            self.notify(&t("studio.reframeSelectClip"), true);
+            return;
+        };
+        let Some(item_id) = doc_view::parse::<ItemId>(&id) else {
+            return;
+        };
+        let Some(clip) = self.clip(&id).cloned() else {
+            return;
+        };
+        let Some(media) = doc_view::media_of(self.doc(), &clip).cloned() else {
+            self.notify(&t("studio.reframeSelectClip"), true);
+            return;
+        };
+        let still = media.kind == model::MediaKind::Image;
+        if media.path.is_empty()
+            || media.placeholder
+            || !(still || media.kind == model::MediaKind::Video)
+        {
+            self.notify(&t("studio.reframeSelectClip"), true);
+            return;
+        }
+        let Some(size) = media.size else {
+            self.notify(&t("studio.reframeNoSize"), true);
+            return;
+        };
+        let Some(sequence_id) = doc_view::showing(self.doc()) else {
+            return;
+        };
+        let Some(sequence) = doc_view::sequence(self.doc()).cloned() else {
+            return;
+        };
+        // A curve or a reverse has no single source clock to sample
+        // against; refuse rather than key the wrong instants.
+        let speed = doc_view::speed(&clip);
+        if !still && (doc_view::constant_speed(&clip).is_none() || speed <= 0.0) {
+            self.notify(&t("studio.reframeSpeed"), true);
+            return;
+        }
+        let (in_point, covered) = if still {
+            (0.0, 0.0)
+        } else {
+            let Some((from, span)) = doc_view::covered(&clip) else {
+                self.notify(&t("studio.reframeSelectClip"), true);
+                return;
+            };
+            if span.get() < 0 {
+                self.notify(&t("studio.reframeSpeed"), true);
+                return;
+            }
+            (doc_view::secs(from), doc_view::dur_secs(span))
+        };
+        let aspect = match self.reframe_aspect {
+            1 => concat_vision::reframe::Aspect::Square,
+            2 => concat_vision::reframe::Aspect::Feed,
+            _ => concat_vision::reframe::Aspect::Portrait,
+        };
+        let (frame_w, frame_h) =
+            aspect.frame(sequence.frame.width.get(), sequence.frame.height.get());
+        let manual = (
+            f64::from(self.reframe_manual.0),
+            f64::from(self.reframe_manual.1),
+        );
+        let offset = clip.offset;
+        let path = media.path.clone();
+        self.reframe_running = true;
+        let cutouts = Arc::clone(&self.host.cutouts);
+        spawn_long_in_project(
+            move || {
+                cutouts.reframe_samples(
+                    &path,
+                    (size.width.get(), size.height.get()),
+                    still,
+                    in_point,
+                    covered,
+                    &mut |_| {},
+                )
+            },
+            move |studio, _, _, result| {
+                studio.reframe_running = false;
+                let samples = match result {
+                    Ok(samples) => samples,
+                    Err(Halt::Cancelled) => return,
+                    Err(Halt::Failed(error)) => {
+                        studio.notify(&tf("studio.reframeFailed", &[&error]), true);
+                        return;
+                    }
+                };
+                if doc_view::item(studio.doc(), item_id).is_none()
+                    || doc_view::showing(studio.doc()) != Some(sequence_id)
+                {
+                    studio.notify(&t("studio.reframeClipGone"), true);
+                    return;
+                }
+                let found = concat_vision::reframe::found_any(&samples);
+                let smoothed = concat_vision::reframe::smoothed(&samples, 0.35, 0.08);
+                let keys: Vec<(f64, f64, f64)> = smoothed
+                    .iter()
+                    .map(|(at, cx, cy)| {
+                        let (x, y) = concat_vision::reframe::offset_for(
+                            *cx,
+                            *cy,
+                            f64::from(size.width.get()),
+                            f64::from(size.height.get()),
+                            f64::from(frame_w),
+                            f64::from(frame_h),
+                            manual,
+                        );
+                        // Content time: the window's offset plus the
+                        // timeline seconds this source instant shows at.
+                        let into = if still || speed <= 0.0 {
+                            0.0
+                        } else {
+                            (at - in_point) / speed
+                        };
+                        (doc_view::secs(offset) + into.max(0.0), x, y)
+                    })
+                    .collect();
+                let keys = concat_vision::reframe::thin_keys(&keys, 0.5, 0.01);
+                let (first_x, first_y) = keys.first().map_or((0.0, 0.0), |key| (key.1, key.2));
+                let mut frame = sequence.frame.clone();
+                frame.width =
+                    std::num::NonZeroU32::new(frame_w).unwrap_or(std::num::NonZeroU32::MIN);
+                frame.height =
+                    std::num::NonZeroU32::new(frame_h).unwrap_or(std::num::NonZeroU32::MIN);
+                let mut commands = vec![
+                    Command::SetTimelineVideo {
+                        sequence: sequence_id,
+                        frame,
+                    },
+                    Command::SetClipTransform {
+                        item: item_id,
+                        offset_x: Some(first_x),
+                        offset_y: Some(first_y),
+                        rotation: None,
+                        scale: Some(concat_vision::reframe::cover_scale(
+                            f64::from(size.width.get()),
+                            f64::from(size.height.get()),
+                            f64::from(frame_w),
+                            f64::from(frame_h),
+                        )),
+                        stretch_x: Some(1.0),
+                        stretch_y: Some(1.0),
+                    },
+                    Command::ClearClipKeys {
+                        item: item_id,
+                        property: KeyProperty::OffsetX,
+                    },
+                    Command::ClearClipKeys {
+                        item: item_id,
+                        property: KeyProperty::OffsetY,
+                    },
+                ];
+                for (at, x, y) in &keys {
+                    for (property, value) in
+                        [(KeyProperty::OffsetX, *x), (KeyProperty::OffsetY, *y)]
+                    {
+                        commands.push(Command::SetClipKey {
+                            item: item_id,
+                            property,
+                            at: doc_view::tick(*at),
+                            value,
+                            ease: model::Ease::LINEAR,
+                        });
+                    }
+                }
+                studio.apply(Command::Batch { commands });
+                if found {
+                    studio.notify(
+                        &tf("studio.reframed", &[&format!("{frame_w} × {frame_h}")]),
+                        false,
+                    );
+                } else {
+                    studio.warn(&t("studio.reframeNoSubject"));
+                }
+            },
+        );
+    }
+}

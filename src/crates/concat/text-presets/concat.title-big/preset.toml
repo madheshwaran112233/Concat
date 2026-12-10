@@ -1,0 +1,16 @@
+id = "concat.title-big"
+name = "Big title"
+language = "Latin"
+order = 15
+offsetY = 0.0
+
+[style]
+content = "BIG TITLE"
+fontFamily = "Montserrat"
+fontWeight = 900
+fontSize = 0.13
+color = "#ffffff"
+strokeWidth = 0.01
+strokeColor = "#000000"
+align = "center"
+shadow = true

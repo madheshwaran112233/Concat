@@ -92,6 +92,13 @@ export struct ExportData {
     done-size: string,
     /// nothing on the timeline to export
     empty: bool,
+    /// 0 the timeline's own shape, then the platform presets
+    platform: int,
+    platforms: [string],
+    /// 0 whole timeline, 1 selected clips, 2 playhead to end
+    range-mode: int,
+    /// "3 exports in the queue", empty when fewer than two wait
+    queue-label: string,
 }
 
 // One tile of the summary block.
@@ -299,8 +306,39 @@ component OutputSection inherits DialogSection {
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
     callback hdr-changed(on: bool);
+    callback platform-changed(index: int);
+    callback range-changed(index: int);
 
     title: I18n.t("export.output");
+
+    DialogRow {
+        label: I18n.t("export.platform");
+        Select {
+            current: root.data.platform;
+            options: root.data.platforms;
+            changed(index) => { root.platform-changed(index); }
+        }
+    }
+
+    DialogRow {
+        label: I18n.t("export.range");
+        Select {
+            current: root.data.range-mode;
+            options: [
+                I18n.t("export.rangeWhole"),
+                I18n.t("export.rangeSelection"),
+                I18n.t("export.rangePlayhead"),
+            ];
+            changed(index) => { root.range-changed(index); }
+        }
+    }
+
+    if root.data.queue-label != "": Text {
+        text: root.data.queue-label;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
 
     DialogRow {
         label: I18n.t("export.resolution");
@@ -600,6 +638,8 @@ export component ExportDialog inherits Rectangle {
     callback ten-bit-changed(on: bool);
     callback hdr-changed(on: bool);
     callback bitrate-changed(mbps: float);
+    callback platform-changed(index: int);
+    callback range-changed(index: int);
     callback begin();
     callback cancel();
     callback reveal();
@@ -666,7 +706,7 @@ export component ExportDialog inherits Rectangle {
                     // no safe answer to pressing it, so it should not be
                     // there to press. It points down, the way the sheet
                     // leaves.
-                    if !root.running: VerticalLayout {
+                    VerticalLayout {
                         alignment: center;
                         Rectangle {
                             width: 32px;
@@ -734,6 +774,8 @@ export component ExportDialog inherits Rectangle {
                             codec-changed(index) => { root.codec-changed(index); }
                             ten-bit-changed(on) => { root.ten-bit-changed(on); }
                             hdr-changed(on) => { root.hdr-changed(on); }
+                            platform-changed(index) => { root.platform-changed(index); }
+                            range-changed(index) => { root.range-changed(index); }
                         }
                     }
 
@@ -773,6 +815,8 @@ export component ExportDialog inherits Rectangle {
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
+                            platform-changed(index) => { root.platform-changed(index); }
+                            range-changed(index) => { root.range-changed(index); }
                             }
                         }
                     }
@@ -808,6 +852,8 @@ export component ExportDialog inherits Rectangle {
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
+                            platform-changed(index) => { root.platform-changed(index); }
+                            range-changed(index) => { root.range-changed(index); }
                             }
                         }
 

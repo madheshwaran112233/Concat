@@ -1,0 +1,15 @@
+id = "concat.progress"
+name = "Progress"
+language = "Latin"
+order = 19
+offsetY = 0.42
+sample = "50%"
+
+[style]
+content = "█████░░░░░ 50%"
+fontFamily = "Hanken Grotesk"
+fontWeight = 700
+fontSize = 0.045
+color = "#06d6a0"
+align = "center"
+shadow = true

@@ -5,6 +5,9 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph } from "../icons.slint";
 import { ActionPair, Modal } from "../primitives/modal.slint";
+import { Select } from "../primitives/select.slint";
+import { NumberField } from "../primitives/number-field.slint";
+import { Switch } from "../inspector/controls.slint";
 
 /// One question before something is thrown away: what it is, what goes
 /// with it, and the word on the button that does it. Rust fills it and
@@ -23,6 +26,28 @@ export struct ConfirmData {
     /// The heading's mark; none is the bin, for the deletes most of these
     /// ask about.
     glyph: Glyph,
+    /// The import question - Create proxies? - rather than a plain
+    /// question: the sheet also carries the resolution, whether to
+    /// remember the answer, and the larger-than-1080p line.
+    proxy-prompt: bool,
+    /// 0 = 1080p, 1 = 720p, 2 = 480p, as the pickers list them.
+    proxy-resolution: int,
+    /// 0 = Always, 1 = Never, 2 = Ask on import.
+    proxy-remember: int,
+    proxy-only-large: bool,
+    /// The silence sheet: threshold, minimum and padding controls
+    /// under the preview message.
+    silence-prompt: bool,
+    silence-threshold: float,
+    silence-min: float,
+    silence-padding: float,
+    /// The go-ahead is not available yet (nothing found, or the
+    /// waveform is still loading).
+    action-disabled: bool,
+    /// Project-history versions to pick from, newest first; empty for
+    /// every other question.
+    versions: [string],
+    version-choice: int,
 }
 
 // The confirmation sheet. Return goes ahead and Escape backs out, so a
@@ -33,6 +58,11 @@ export component ConfirmDialog inherits Modal {
 
     callback confirmed();
     callback dismissed();
+    callback proxy-resolution-changed(index: int);
+    callback proxy-remember-changed(index: int);
+    callback proxy-only-large-changed(on: bool);
+    callback silence-changed(threshold: float, minimum: float, padding: float);
+    callback version-chosen(index: int);
 
     open: root.data.open;
     title: root.data.title;
@@ -63,8 +93,8 @@ export component ConfirmDialog inherits Modal {
         }
 
         VerticalLayout {
-            padding: 16px;
-            spacing: 16px;
+            padding: Theme.space-lg;
+            spacing: Theme.space-lg;
 
             Text {
                 text: root.data.message;
@@ -73,9 +103,157 @@ export component ConfirmDialog inherits Modal {
                 wrap: word-wrap;
             }
 
+            if root.data.proxy-prompt: VerticalLayout {
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: I18n.t("settings.proxyResolution");
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Select {
+                        width: 110px;
+                        current: root.data.proxy-resolution;
+                        options: ["1080p", "720p", "480p"];
+                        changed(index) => { root.proxy-resolution-changed(index); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: I18n.t("settings.proxyImport");
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Select {
+                        width: 150px;
+                        current: root.data.proxy-remember;
+                        options: [
+                            I18n.t("settings.proxyAlways"),
+                            I18n.t("settings.proxyNever"),
+                            I18n.t("settings.proxyAsk"),
+                        ];
+                        changed(index) => { root.proxy-remember-changed(index); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: I18n.t("settings.proxyOnlyLarge");
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Switch {
+                        checked: root.data.proxy-only-large;
+                        toggled(on) => { root.proxy-only-large-changed(on); }
+                    }
+                }
+            }
+
+            if root.data.silence-prompt: VerticalLayout {
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: I18n.t("studio.silenceThreshold");
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    NumberField {
+                        width: 110px;
+                        value: root.data.silence-threshold;
+                        minimum: -80;
+                        maximum: -10;
+                        step: 1;
+                        precision: 0;
+                        unit: "dB";
+                        changed(value) => {
+                            root.silence-changed(value, root.data.silence-min, root.data.silence-padding);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: I18n.t("studio.silenceMinimum");
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    NumberField {
+                        width: 110px;
+                        value: root.data.silence-min;
+                        minimum: 0.1;
+                        maximum: 5;
+                        step: 0.1;
+                        precision: 1;
+                        unit: "s";
+                        changed(value) => {
+                            root.silence-changed(root.data.silence-threshold, value, root.data.silence-padding);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: I18n.t("studio.silencePadding");
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    NumberField {
+                        width: 110px;
+                        value: root.data.silence-padding;
+                        minimum: 0;
+                        maximum: 1;
+                        step: 0.05;
+                        precision: 2;
+                        unit: "s";
+                        changed(value) => {
+                            root.silence-changed(root.data.silence-threshold, root.data.silence-min, value);
+                        }
+                    }
+                }
+            }
+
+            if root.data.versions.length > 0: HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: I18n.t("studio.version");
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Select {
+                    width: 220px;
+                    current: root.data.version-choice;
+                    options: root.data.versions;
+                    changed(index) => { root.version-chosen(index); }
+                }
+            }
+
             ActionPair {
                 cancel-label: root.data.cancel == "" ? I18n.t("common.cancel") : root.data.cancel;
                 action-label: root.data.action;
+                action-enabled: !root.data.action-disabled;
                 danger: !root.data.calm;
                 cancel => { root.dismissed(); }
                 act => { root.confirmed(); }

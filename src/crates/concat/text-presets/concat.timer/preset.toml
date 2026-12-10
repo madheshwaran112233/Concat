@@ -1,0 +1,16 @@
+id = "concat.timer"
+name = "Timer"
+language = "Latin"
+order = 18
+offsetY = -0.38
+sample = "1:00"
+
+[style]
+content = "1:00"
+fontFamily = "Hanken Grotesk"
+fontWeight = 800
+fontSize = 0.06
+color = "#ffffff"
+background = "#10160a"
+align = "center"
+shadow = false

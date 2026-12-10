@@ -760,7 +760,10 @@ impl Studio {
     pub fn import_user_media_files() {
         crate::host::pick_files_then(
             t("studio.importUserMedia"),
-            Some((t("studio.userMediaFiles"), &["zip", "json", "toml"])),
+            Some((
+                t("studio.userMediaFiles"),
+                &["zip", "json", "toml", "gif", "webp", "png", "svg", "apng"],
+            )),
             |studio, _, _, paths| studio.import_user_media_paths(paths),
         );
     }
@@ -780,9 +783,20 @@ impl Studio {
     /// reloads the catalogue and the preset list so the new cards show
     /// at once, in their categories.
     pub fn import_user_media_paths(&mut self, paths: Vec<std::path::PathBuf>) {
+        // The original generated stickers live in the library too.
+        let stickers_dir = self.host.dirs.stickers();
+        if std::fs::create_dir_all(&stickers_dir).is_ok() {
+            for sticker in concat_host::creator_tools::generated_stickers() {
+                let file = stickers_dir.join(format!("concat-{}.svg", sticker.id));
+                if !file.exists() {
+                    let _ = std::fs::write(file, sticker.svg);
+                }
+            }
+        }
         let report = import_paths(
             &self.host.dirs.effects(),
             &clip_presets::dir(&self.host.dirs),
+            &stickers_dir,
             &paths,
         );
         for error in &report.errors {
@@ -794,7 +808,7 @@ impl Studio {
             // package saying why there; the count below is the rest.
             self.reload_packages(false);
         }
-        let imported = report.packages + report.presets;
+        let imported = report.packages + report.presets + report.stickers;
         if imported > 0 {
             self.notify(&tf("studio.userMediaImported", &[&imported]), false);
         } else if let Some(first) = report.errors.first() {
@@ -816,7 +830,7 @@ pub fn is_user_media_path(path: &std::path::Path) -> bool {
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("zip") => true,
+        Some("zip" | "gif" | "webp" | "png" | "svg" | "apng") => true,
         Some("json") => {
             std::fs::read_to_string(path).is_ok_and(|text| text.contains("\"concat-clip-preset\""))
         }
@@ -829,6 +843,7 @@ pub fn is_user_media_path(path: &std::path::Path) -> bool {
 struct ImportReport {
     packages: usize,
     presets: usize,
+    stickers: usize,
     errors: Vec<String>,
 }
 
@@ -842,11 +857,12 @@ struct ImportReport {
 fn import_paths(
     effects_dir: &std::path::Path,
     presets_dir: &std::path::Path,
+    stickers_dir: &std::path::Path,
     paths: &[std::path::PathBuf],
 ) -> ImportReport {
     let mut report = ImportReport::default();
     for path in paths {
-        import_one(effects_dir, presets_dir, path, 0, &mut report);
+        import_one(effects_dir, presets_dir, stickers_dir, path, 0, &mut report);
     }
     report
 }
@@ -854,6 +870,7 @@ fn import_paths(
 fn import_one(
     effects_dir: &std::path::Path,
     presets_dir: &std::path::Path,
+    stickers_dir: &std::path::Path,
     path: &std::path::Path,
     depth: usize,
     report: &mut ImportReport,
@@ -883,11 +900,20 @@ fn import_one(
             for child in children {
                 if child.is_dir() && child.join("effect.toml").is_file()
                     || child.extension().is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("json") || ext.eq_ignore_ascii_case("zip")
+                        ext.eq_ignore_ascii_case("json")
+                            || ext.eq_ignore_ascii_case("zip")
+                            || concat_host::creator_tools::is_sticker_file(&child)
                     })
                 {
                     found = true;
-                    import_one(effects_dir, presets_dir, &child, depth + 1, report);
+                    import_one(
+                        effects_dir,
+                        presets_dir,
+                        stickers_dir,
+                        &child,
+                        depth + 1,
+                        report,
+                    );
                 }
             }
         }
@@ -902,7 +928,7 @@ fn import_one(
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("zip") => match import_zip(effects_dir, presets_dir, path, report) {
+        Some("zip") => match import_zip(effects_dir, presets_dir, stickers_dir, path, report) {
             Ok(()) => {}
             Err(why) => refuse(report, why),
         },
@@ -912,15 +938,60 @@ fn import_one(
         },
         Some("toml") if path.file_name().is_some_and(|name| name == "effect.toml") => {
             match path.parent() {
-                Some(folder) => import_one(effects_dir, presets_dir, folder, depth, report),
+                Some(folder) => import_one(
+                    effects_dir,
+                    presets_dir,
+                    stickers_dir,
+                    folder,
+                    depth,
+                    report,
+                ),
                 None => refuse(report, "no package folder".to_owned()),
             }
         }
+        Some("gif" | "webp" | "png" | "svg" | "apng") => match import_sticker(stickers_dir, path) {
+            Ok(()) => report.stickers += 1,
+            Err(why) => refuse(report, why),
+        },
         _ => refuse(
             report,
-            "not a package folder, a .zip, or a preset .json".to_owned(),
+            "not a package folder, a .zip, a preset .json, or a sticker/GIF file".to_owned(),
         ),
     }
+}
+
+/// A sticker/GIF file copied into the sticker library, numbered when
+/// its name is taken.
+fn import_sticker(stickers_dir: &std::path::Path, path: &std::path::Path) -> Result<(), String> {
+    if !concat_host::creator_tools::is_sticker_file(path) {
+        return Err("not a sticker/GIF file".to_owned());
+    }
+    std::fs::create_dir_all(stickers_dir).map_err(|error| error.to_string())?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "no file name".to_owned())?;
+    let mut dest = stickers_dir.join(&name);
+    if std::fs::canonicalize(path).ok() == std::fs::canonicalize(&dest).ok() && dest.exists() {
+        return Ok(());
+    }
+    for number in 2.. {
+        if !dest.exists() {
+            break;
+        }
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        dest = stickers_dir.join(format!("{stem}-{number}.{ext}"));
+    }
+    std::fs::copy(path, &dest).map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 /// One package folder copied into the effects folder under its id.
@@ -1015,6 +1086,7 @@ fn copy_tree(
 fn import_zip(
     effects_dir: &std::path::Path,
     presets_dir: &std::path::Path,
+    stickers_dir: &std::path::Path,
     path: &std::path::Path,
     report: &mut ImportReport,
 ) -> Result<(), String> {
@@ -1036,8 +1108,9 @@ fn import_zip(
     // it, and every preset file beside them.
     let mut packages = Vec::new();
     let mut presets = Vec::new();
-    collect_importable(&staging, 0, &mut packages, &mut presets);
-    if packages.is_empty() && presets.is_empty() {
+    let mut stickers = Vec::new();
+    collect_importable(&staging, 0, &mut packages, &mut presets, &mut stickers);
+    if packages.is_empty() && presets.is_empty() && stickers.is_empty() {
         let _ = std::fs::remove_dir_all(&staging);
         return Err("no package or preset in this .zip".to_owned());
     }
@@ -1053,6 +1126,12 @@ fn import_zip(
             Err(why) => report.errors.push(format!("{}: {why}", preset.display())),
         }
     }
+    for sticker in &stickers {
+        match import_sticker(stickers_dir, sticker) {
+            Ok(()) => report.stickers += 1,
+            Err(why) => report.errors.push(format!("{}: {why}", sticker.display())),
+        }
+    }
     let _ = std::fs::remove_dir_all(&staging);
     Ok(())
 }
@@ -1062,6 +1141,7 @@ fn collect_importable(
     depth: usize,
     packages: &mut Vec<std::path::PathBuf>,
     presets: &mut Vec<std::path::PathBuf>,
+    stickers: &mut Vec<std::path::PathBuf>,
 ) {
     if dir.join("effect.toml").is_file() {
         packages.push(dir.to_path_buf());
@@ -1079,12 +1159,14 @@ fn collect_importable(
     children.sort();
     for child in children {
         if child.is_dir() {
-            collect_importable(&child, depth + 1, packages, presets);
+            collect_importable(&child, depth + 1, packages, presets, stickers);
         } else if child
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
         {
             presets.push(child);
+        } else if concat_host::creator_tools::is_sticker_file(&child) {
+            stickers.push(child);
         }
     }
 }
@@ -1306,7 +1388,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("effect.toml"), PACKAGE).unwrap();
         std::fs::write(folder.join("effect.wgsl"), SHADER).unwrap();
-        let report = super::import_paths(&effects, &presets, &[folder]);
+        let report = super::import_paths(&effects, &presets, &effects.join("stickers"), &[folder]);
         assert_eq!(report.packages, 1, "{:?}", report.errors);
         assert!(effects.join("mine.glow-wipe/effect.toml").is_file());
 
@@ -1316,7 +1398,7 @@ mod tests {
             r#"{"concat-clip-preset": 1, "name": "Mine", "kind": "transition", "rows": [0], "items": [], "project": ""}"#,
         )
         .unwrap();
-        let report = super::import_paths(&effects, &presets, &[preset]);
+        let report = super::import_paths(&effects, &presets, &effects.join("stickers"), &[preset]);
         assert_eq!(report.presets, 1, "{:?}", report.errors);
         assert!(presets.join("mine.json").is_file());
 
@@ -1334,14 +1416,14 @@ mod tests {
             ]),
         )
         .unwrap();
-        let report = super::import_paths(&effects, &presets, &[zip]);
+        let report = super::import_paths(&effects, &presets, &effects.join("stickers"), &[zip]);
         assert_eq!(report.packages, 1, "{:?}", report.errors);
         assert_eq!(report.presets, 1, "{:?}", report.errors);
         assert!(presets.join("other.json").is_file());
 
         let evil = root.join("evil.zip");
         std::fs::write(&evil, zip_of(&[("../escape.toml", b"x", false)])).unwrap();
-        let report = super::import_paths(&effects, &presets, &[evil]);
+        let report = super::import_paths(&effects, &presets, &effects.join("stickers"), &[evil]);
         assert_eq!(report.packages + report.presets, 0);
         assert!(!report.errors.is_empty());
         assert!(!root.join("escape.toml").exists());

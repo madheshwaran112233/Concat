@@ -495,6 +495,8 @@ export component CaptionsForm inherits VerticalLayout {
     callback cancel();
     callback import-srt();
     callback export-srt();
+    callback translate-es();
+    callback translate-hi();
 
     property <bool> from-voice: root.data.from-voice;
 
@@ -762,6 +764,26 @@ export component CaptionsForm inherits VerticalLayout {
                     clicked => { root.export-srt(); }
                 }
             }
+
+            if !root.data.running: HorizontalLayout {
+                spacing: 8px;
+
+                Button {
+                    horizontal-stretch: 1;
+                    block: true;
+                    ghost: true;
+                    label: I18n.t("captions.translateEs");
+                    clicked => { root.translate-es(); }
+                }
+
+                Button {
+                    horizontal-stretch: 1;
+                    block: true;
+                    ghost: true;
+                    label: I18n.t("captions.translateHi");
+                    clicked => { root.translate-hi(); }
+                }
+            }
         }
 }
 
@@ -780,6 +802,8 @@ export component CaptionsDialog inherits Modal {
     callback cancel();
     callback import-srt();
     callback export-srt();
+    callback translate-es();
+    callback translate-hi();
 
     open: root.data.open;
     title: I18n.t("captions.captions");
@@ -801,5 +825,7 @@ export component CaptionsDialog inherits Modal {
         cancel => { root.cancel(); }
         import-srt => { root.import-srt(); }
         export-srt => { root.export-srt(); }
+        translate-es => { root.translate-es(); }
+        translate-hi => { root.translate-hi(); }
     }
 }

@@ -1,0 +1,15 @@
+id = "concat.lower-third-news"
+name = "Lower third — News"
+language = "Latin"
+order = 13
+offsetY = 0.34
+
+[style]
+content = "Name — Reporter"
+fontFamily = "Hanken Grotesk"
+fontWeight = 800
+fontSize = 0.045
+color = "#ffffff"
+background = "#c1121f"
+align = "left"
+shadow = false

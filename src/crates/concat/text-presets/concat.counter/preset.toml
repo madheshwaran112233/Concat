@@ -1,0 +1,17 @@
+id = "concat.counter"
+name = "Counter"
+language = "Latin"
+order = 17
+offsetY = 0.0
+sample = "10k"
+
+[style]
+content = "10,000+"
+fontFamily = "Montserrat"
+fontWeight = 900
+fontSize = 0.12
+color = "#ffd60a"
+strokeWidth = 0.01
+strokeColor = "#000000"
+align = "center"
+shadow = true

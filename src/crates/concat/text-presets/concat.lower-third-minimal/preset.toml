@@ -1,0 +1,14 @@
+id = "concat.lower-third-minimal"
+name = "Lower third — Minimal"
+language = "Latin"
+order = 14
+offsetY = 0.36
+
+[style]
+content = "Name · Title"
+fontFamily = "Hanken Grotesk"
+fontWeight = 500
+fontSize = 0.04
+color = "#ffffff"
+align = "left"
+shadow = true
