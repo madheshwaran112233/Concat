@@ -53,6 +53,7 @@ pub mod int8;
 pub mod mask;
 pub mod models;
 pub mod onnx;
+pub mod reframe;
 #[cfg(feature = "infer")]
 pub mod runtime;
 #[cfg(feature = "infer")]
