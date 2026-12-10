@@ -1396,29 +1396,63 @@ fn run_mix(
     Ok(())
 }
 
+/// One chapter of the finished file: a named stretch of timeline, in
+/// seconds, as the timeline's markers say.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chapter {
+    /// Where it begins, in seconds.
+    pub start: f64,
+    /// Where it ends, in seconds.
+    pub end: f64,
+    /// Its title.
+    pub title: String,
+}
+
 /// Joins an already-encoded video file and audio file into `output`.
 ///
 /// Streams are copied, not re-encoded: the picture is already exactly as
 /// asked, and a second pass would cost time and a generation of quality.
 /// The result ends with the shorter of the two.
 pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
+    mux_with_chapters(video, Some(audio), output, &[])
+}
+
+/// [`mux`], carrying `chapters` into the container, and with the sound
+/// optional: a silent timeline with chapters still needs the remux, or
+/// the chapters would have nowhere to live. Containers that keep no
+/// chapters simply drop them at the header.
+pub fn mux_with_chapters(
+    video: &Path,
+    audio: Option<&Path>,
+    output: &Path,
+    chapters: &[Chapter],
+) -> Result<()> {
     ffi::init();
     let video_in = ffmpeg::format::input(video).map_err(|error| ffi::fail("open", video, error))?;
-    let audio_in = ffmpeg::format::input(audio).map_err(|error| ffi::fail("open", audio, error))?;
+    let audio_in = audio
+        .map(|audio| ffmpeg::format::input(audio).map_err(|error| ffi::fail("open", audio, error)))
+        .transpose()?;
     let video_stream = video_in
         .streams()
         .best(ffmpeg::media::Type::Video)
         .ok_or_else(|| Error::NoVideoStream {
             path: video.to_path_buf(),
         })?;
-    let audio_stream = audio_in
-        .streams()
-        .best(ffmpeg::media::Type::Audio)
-        .ok_or_else(|| Error::NoAudioStream {
-            path: audio.to_path_buf(),
-        })?;
+    let audio_stream = match &audio_in {
+        Some(audio_in) => Some(
+            audio_in
+                .streams()
+                .best(ffmpeg::media::Type::Audio)
+                .ok_or_else(|| Error::NoAudioStream {
+                    path: audio.expect("audio_in came from audio").to_path_buf(),
+                })?,
+        ),
+        None => None,
+    };
     let (video_index, video_tb) = (video_stream.index(), video_stream.time_base());
-    let (audio_index, audio_tb) = (audio_stream.index(), audio_stream.time_base());
+    let audio_index_tb = audio_stream
+        .as_ref()
+        .map(|stream| (stream.index(), stream.time_base()));
 
     let mut out =
         ffmpeg::format::output(output).map_err(|error| ffi::fail("create", output, error))?;
@@ -1435,7 +1469,7 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
             stream.metadata_mut().set("alpha_mode", mode);
         }
     }
-    {
+    if let (Some(audio_stream), Some((_, audio_tb))) = (&audio_stream, audio_index_tb) {
         let mut stream = out
             .add_stream(encoder::find(ffmpeg::codec::Id::None))
             .map_err(|error| ffi::fail("add stream", output, error))?;
@@ -1452,6 +1486,19 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
             (*(*stream.as_mut_ptr()).codecpar).codec_tag = 0;
         }
     }
+    for (index, chapter) in chapters.iter().enumerate() {
+        let start = (chapter.start.max(0.0) * 1000.0).round() as i64;
+        let end = (chapter.end.max(chapter.start) * 1000.0).round() as i64;
+        // A container with no chapters refuses or ignores; either way the
+        // export itself must not fail over a marker.
+        let _ = out.add_chapter(
+            index as i64,
+            ffmpeg::Rational::new(1, 1000),
+            start,
+            end.max(start),
+            &chapter.title,
+        );
+    }
     // The index up front, as the picture's own file had it - but not for
     // ProRes, where moving it writes gigabytes a minute again for a file
     // an editor reads whole.
@@ -1466,10 +1513,11 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
         .stream(0)
         .map(|stream| stream.time_base())
         .unwrap_or(video_tb);
-    let out_audio_tb = out
-        .stream(1)
-        .map(|stream| stream.time_base())
-        .unwrap_or(audio_tb);
+    let out_audio_tb = audio_index_tb.map(|(_, audio_tb)| {
+        out.stream(1)
+            .map(|stream| stream.time_base())
+            .unwrap_or(audio_tb)
+    });
 
     // Whichever stream's next packet is due sooner goes next. The
     // interleaver only orders what it has been handed, and handing it one
@@ -1480,10 +1528,26 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
     // held under the rest of the sound - issue #112. Ordering by due time
     // keeps the two abreast however their packet rates compare, and in
     // seconds rather than ticks, since the two files' time bases differ.
-    let mut feeds = [
-        Feed::new(video_in, video_index, video_tb, out_video_tb, 0, video),
-        Feed::new(audio_in, audio_index, audio_tb, out_audio_tb, 1, audio),
-    ];
+    let mut feeds = vec![Feed::new(
+        video_in,
+        video_index,
+        video_tb,
+        out_video_tb,
+        0,
+        video,
+    )];
+    if let (Some(audio_in), Some((audio_index, audio_tb)), Some(out_audio_tb), Some(audio)) =
+        (audio_in, audio_index_tb, out_audio_tb, audio)
+    {
+        feeds.push(Feed::new(
+            audio_in,
+            audio_index,
+            audio_tb,
+            out_audio_tb,
+            1,
+            audio,
+        ));
+    }
     loop {
         for feed in &mut feeds {
             feed.fill()?;

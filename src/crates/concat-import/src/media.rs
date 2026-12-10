@@ -172,6 +172,7 @@ fn one(build: &mut Build, place: &str, f: &mut Fields<'_>, name: String, kept: &
         other => MediaOrigin::Unknown(build.raw(&Value::String(other.to_owned()))),
     });
     let placeholder = f.bool_or("placeholder", false);
+    let folder = f.str("folder").map(str::to_owned);
     Media {
         path,
         name,
@@ -188,6 +189,7 @@ fn one(build: &mut Build, place: &str, f: &mut Fields<'_>, name: String, kept: &
         beats,
         origin,
         placeholder,
+        folder,
         residual: Default::default(),
     }
 }

@@ -27,6 +27,7 @@ pub mod prefetch;
 pub mod probe;
 pub mod samples;
 pub mod scenes;
+pub mod silence;
 pub mod svg;
 pub mod treat;
 

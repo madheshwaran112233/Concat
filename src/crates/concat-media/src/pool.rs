@@ -374,7 +374,7 @@ fn plan_access(current_next: Option<i64>, target: i64) -> Access {
 fn claim_cost(aim: i64, target: i64) -> Option<i64> {
     match plan_access(Some(aim), target) {
         Access::Roll(frames) => Some(frames),
-        Access::Seek if target < aim && aim - target <= i64::from(crate::prefetch::AHEAD) => {
+        Access::Seek if target < aim && aim - target <= i64::from(crate::prefetch::ahead()) => {
             Some(aim - target)
         }
         Access::Seek => None,
@@ -856,6 +856,37 @@ impl ReaderPool {
         self.counters.asked.load(Ordering::Relaxed)
     }
 
+    /// Resizes the frame caches to `cache_bytes` between them (a
+    /// quarter treated, as at construction), evicting down to the new
+    /// budget at once: what a performance-mode change does live.
+    pub fn set_budget(&self, cache_bytes: usize) {
+        let treated = cache_bytes / 4;
+        if let Ok(mut cache) = self.sources.lock() {
+            cache.budget = cache_bytes - treated;
+            let budget = cache.budget;
+            cache.shrink_to(budget);
+        }
+        if let Ok(mut cache) = self.treated.lock() {
+            cache.budget = treated;
+            cache.shrink_to(treated);
+        }
+    }
+
+    /// The frame-cache budget in effect, both caches together.
+    pub fn budget(&self) -> usize {
+        let sources = self.sources.lock().map(|cache| cache.budget).unwrap_or(0);
+        let treated = self.treated.lock().map(|cache| cache.budget).unwrap_or(0);
+        sources + treated
+    }
+
+    /// How many warm readers may stay open; excess idle readers are
+    /// dropped on the next claim, as the pool's own eviction does.
+    pub fn set_max_readers(&self, max: usize) {
+        if let Ok(mut readers) = self.readers.lock() {
+            readers.max = max.max(1);
+        }
+    }
+
     /// Lets the frame caches go down to `keep` bytes between them, the
     /// least recently used first: what a pool nobody is asking frames of
     /// holds on to. The frames near where the monitor last was are the
@@ -1007,6 +1038,14 @@ impl ReaderPool {
     /// The proxy adopted for `original`, if one was.
     pub fn proxy_of(&self, original: &Path) -> Option<PathBuf> {
         self.proxies.lock().ok()?.get(original).cloned()
+    }
+
+    /// Forgets the proxy adopted for `original`, if one was: requests
+    /// that ask for a proxy read the original again. The copy on disk
+    /// is untouched - this is the per-file "do not use its proxy"
+    /// switch, and deleting the copy is the caller's to do.
+    pub fn remove_proxy(&self, original: &Path) -> Option<PathBuf> {
+        self.proxies.lock().ok()?.remove(original)
     }
 
     /// Drops every cached frame cut from `path` and its probed facts: for
@@ -1404,7 +1443,9 @@ impl ReaderPool {
     /// decoder's own graph: the crop in the file's pixels, the fit, the
     /// chain at the output size.
     ///
-    /// Export's way of reading a frame, and the pixels a paced decoder with
+    /// Export's way of reading a frame - always the file named, never
+    /// its adopted proxy, which only a [`FrameRequest`] that asks for
+    /// one reads - and the pixels a paced decoder with
     /// the same options makes. The monitor asks through
     /// [`ReaderPool::frame`] instead, whose cache the chain does not
     /// invalidate. Without a crop or a chain the two are the same request.
@@ -2379,6 +2420,55 @@ pub(crate) mod tests {
 
         pool.clear();
         assert_eq!(pool.proxy_of(&original), None, "cleared with the rest");
+        let _ = std::fs::remove_file(&original);
+        let _ = std::fs::remove_file(&proxy);
+    }
+
+    /// Export never reads a proxy: `frame_at`, export's way in, reads
+    /// the original even with a proxy adopted, and forgetting the
+    /// proxy (the per-file switch) leaves the original serving both.
+    #[test]
+    fn export_reading_never_takes_the_proxy() {
+        let original = counting_video("export-original", 64, 30);
+        // The stand-in is unmistakably another picture: solid green
+        // where the original's green channel sits at 40.
+        let proxy = std::env::temp_dir().join(format!(
+            "concat-pool-export-proxy-{}.mp4",
+            std::process::id()
+        ));
+        {
+            let mut encoder =
+                Encoder::create(&proxy, 32, 32, FrameRate::THIRTY, &EncodeOptions::default())
+                    .expect("encodes");
+            for _ in 0..30 {
+                let mut frame = Frame::black(32, 32);
+                frame.fill([0, 220, 0, 255]);
+                encoder.write_frame(&frame).expect("writes");
+            }
+            encoder.finish().expect("finishes");
+        }
+        let pool = ReaderPool::new(64 * 1024 * 1024, 4);
+        pool.adopt_proxy(&original, proxy.clone());
+        let frame = pool
+            .frame_at(
+                &original,
+                FrameRate::THIRTY.time_of_frame(10),
+                64,
+                64,
+                false,
+                None,
+                None,
+                None,
+                false,
+            )
+            .expect("export reads the original");
+        let pixel = frame.pixel(32, 32).expect("a pixel");
+        assert!(
+            pixel[1] < 100,
+            "the original's picture, not the proxy's green: {pixel:?}"
+        );
+        assert_eq!(pool.remove_proxy(&original), Some(proxy.clone()));
+        assert_eq!(pool.proxy_of(&original), None);
         let _ = std::fs::remove_file(&original);
         let _ = std::fs::remove_file(&proxy);
     }
