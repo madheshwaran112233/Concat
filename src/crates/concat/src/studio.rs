@@ -2146,6 +2146,8 @@ fn command_kind(command: &Command) -> &'static str {
         Command::SetMediaColorRange { .. } => "Colour range",
         Command::SetMediaBeats { marks: None, .. } => "Beats off",
         Command::SetMediaBeats { .. } => "Beats",
+        Command::SetMediaFolder { .. } => "Move media to folder",
+        Command::RippleRemoveRanges { .. } => "Remove ranges",
     }
 }
 

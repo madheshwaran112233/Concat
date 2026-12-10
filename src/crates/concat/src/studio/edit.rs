@@ -1002,13 +1002,12 @@ impl Studio {
             return;
         };
         let mut clips = session.flattened_clips();
+        let path = std::path::PathBuf::from(session.path());
         if let Some((cached, file)) = self.render_cache_current() {
             clips = concat_host::render_cache::substitute(clips, &cached, &file);
         }
         let specs = audio_specs(&clips);
-        self.host
-            .playback
-            .set_clips(std::path::PathBuf::from(session.path()), specs);
+        self.host.playback.set_clips(path, specs);
     }
 }
 
