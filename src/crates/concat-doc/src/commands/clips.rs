@@ -17,7 +17,7 @@ use super::place::{Stack, is_free, lanes};
 use super::speed::{window_limits, with_in_point};
 use super::{
     ClipMove, CommandError, Ed, Edge, FREEZE_LEN, MIN_LEN, MIN_TRANSITION, STILL_LEN, TITLE_LEN,
-    TRANSITION_LEN, first_line, refuse,
+    TRANSITION_LEN, TrimMode, first_line, refuse,
 };
 
 fn floor_zero(t: Tick) -> Tick {
@@ -376,6 +376,147 @@ impl Ed<'_> {
         Ok(())
     }
 
+    /// `trimModeClip`: slip, slide and roll. Each is held to the same
+    /// limits a one-sided trim is: the source ends (`window_limits`),
+    /// the shortest clip, and zero.
+    pub(crate) fn trim_mode(
+        &mut self,
+        id: ItemId,
+        mode: TrimMode,
+        delta: TickDur,
+    ) -> Result<(), CommandError> {
+        let Some(item) = self.d.items.get(id).cloned() else {
+            return Ok(());
+        };
+        let floor = MIN_LEN.min(item.len).dur();
+        let neighbours: Vec<(ItemId, Tick, Tick)> =
+            self.d.items.index().on_lane(item.lane).collect();
+        let end = item.start + item.len;
+        let previous = neighbours
+            .iter()
+            .filter(|(other, _, e)| *other != id && *e <= item.start)
+            .max_by_key(|(_, _, e)| *e)
+            .copied();
+        let next = neighbours
+            .iter()
+            .filter(|(other, start, _)| *other != id && *start >= end)
+            .min_by_key(|(_, start, _)| *start)
+            .copied();
+        // How far a clip's window may move each way over its source.
+        let window_room = |held: &Item| {
+            let (low, high) = window_limits(self.d, held);
+            (
+                low.map_or(Tick::ZERO - held.offset, |low| low - held.offset),
+                high.map_or(held.len.dur(), |high| high - (held.offset + held.len)),
+            )
+        };
+        match mode {
+            TrimMode::Slip => {
+                let (back, forward) = window_room(&item);
+                // No source limit either way (a title, a still): slipping
+                // its window is still the edit asked for.
+                let (low, high) = window_limits(self.d, &item);
+                let mut shift = delta;
+                if low.is_some() {
+                    shift = shift.max(back);
+                }
+                if high.is_some() {
+                    shift = shift.min(forward);
+                }
+                if shift != TickDur::ZERO {
+                    self.update(id, |item| item.offset += shift)?;
+                }
+            }
+            TrimMode::Roll => {
+                // The cut after this clip: it and the next clip trade
+                // length. No touching neighbour, no roll.
+                let Some((next_id, next_start, _)) = next.filter(|(_, start, _)| *start == end)
+                else {
+                    return Ok(());
+                };
+                let next_item = self.item(next_id)?;
+                let mut shift = delta;
+                shift = shift.max(floor - item.len.dur());
+                shift = shift.min(next_item.len.dur() - MIN_LEN.min(next_item.len).dur());
+                let (_, forward) = window_room(&item);
+                if window_limits(self.d, &item).1.is_some() {
+                    shift = shift.min(forward);
+                }
+                let (back, _) = window_room(&next_item);
+                if window_limits(self.d, &next_item).0.is_some() {
+                    shift = shift.max(back);
+                }
+                if shift == TickDur::ZERO {
+                    return Ok(());
+                }
+                let (Some(len), Some(next_len)) = (
+                    (item.len.dur() + shift).to_len(),
+                    (next_item.len.dur() - shift).to_len(),
+                ) else {
+                    return Ok(());
+                };
+                self.update(id, |item| item.len = len)?;
+                self.update(next_id, |item| {
+                    item.start = next_start + shift;
+                    item.offset += shift;
+                    item.len = next_len;
+                })?;
+            }
+            TrimMode::Slide => {
+                // The clip moves; a touching neighbour trims to meet it,
+                // a gap is simply crossed until it runs out.
+                let mut shift = delta.max(Tick::ZERO - item.start);
+                if let Some((prev_id, _, prev_end)) = previous {
+                    if prev_end == item.start {
+                        let prev = self.item(prev_id)?;
+                        shift = shift.max(MIN_LEN.min(prev.len).dur() - prev.len.dur());
+                        let (_, forward) = window_room(&prev);
+                        if window_limits(self.d, &prev).1.is_some() {
+                            shift = shift.min(forward);
+                        }
+                    } else {
+                        shift = shift.max(prev_end - item.start);
+                    }
+                }
+                if let Some((next_id, next_start, _)) = next {
+                    if next_start == end {
+                        let held = self.item(next_id)?;
+                        shift = shift.min(held.len.dur() - MIN_LEN.min(held.len).dur());
+                        let (back, _) = window_room(&held);
+                        if window_limits(self.d, &held).0.is_some() {
+                            shift = shift.max(back);
+                        }
+                    } else {
+                        shift = shift.min(next_start - end);
+                    }
+                }
+                if shift == TickDur::ZERO {
+                    return Ok(());
+                }
+                if let Some((prev_id, _, prev_end)) = previous.filter(|(_, _, e)| *e == item.start)
+                {
+                    let prev = self.item(prev_id)?;
+                    if let Some(len) = (prev.len.dur() + shift).to_len() {
+                        self.update(prev_id, |item| item.len = len)?;
+                    }
+                    let _ = prev_end;
+                }
+                if let Some((next_id, next_start, _)) = next.filter(|(_, s, _)| *s == end) {
+                    let held = self.item(next_id)?;
+                    if let Some(len) = (held.len.dur() - shift).to_len() {
+                        self.update(next_id, |item| {
+                            item.start = next_start + shift;
+                            item.offset += shift;
+                            item.len = len;
+                        })?;
+                    }
+                }
+                self.update(id, |item| item.start += shift)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Cuts one item in two at a timeline tick strictly inside it, and
     /// gives the tail's id.
     pub(crate) fn split_one(
@@ -489,6 +630,146 @@ impl Ed<'_> {
         }
         for sequence in sequences {
             self.sweep_transitions(sequence)?;
+        }
+        Ok(())
+    }
+
+    /// `rippleRemoveRanges`: see [`super::Command::RippleRemoveRanges`].
+    ///
+    /// Latest range first, so a range taken out never moves the ones
+    /// still to come. Each range cuts its clips at both ends, takes the
+    /// pieces inside out, and closes the lanes behind it up by its
+    /// length; a lane whose clip spans the range without being cut (the
+    /// linkage case) closes only as far as that clip allows, the way a
+    /// ripple trim closes it.
+    pub(crate) fn ripple_remove_ranges(
+        &mut self,
+        items: &[ItemId],
+        ranges: &[(Tick, Tick)],
+        all_lanes: bool,
+    ) -> Result<(), CommandError> {
+        // The ranges as one set: inside the timeline, in order, merged
+        // where they overlap or touch.
+        let mut held: Vec<(Tick, Tick)> = ranges
+            .iter()
+            .map(|(start, end)| (floor_zero(*start), *end))
+            .filter(|(start, end)| end > start)
+            .collect();
+        held.sort();
+        let mut merged: Vec<(Tick, Tick)> = Vec::new();
+        for range in held {
+            match merged.last_mut() {
+                Some(last) if range.0 <= last.1 => last.1 = last.1.max(range.1),
+                _ => merged.push(range),
+            }
+        }
+        if merged.is_empty() {
+            return Ok(());
+        }
+        let sequence = if all_lanes {
+            self.showing()?
+        } else {
+            match items.iter().filter_map(|id| self.d.items.get(*id)).next() {
+                Some(item) => self.sequence_of(item.lane)?,
+                None => return Ok(()),
+            }
+        };
+        let sequence_lanes = lanes(self.d, sequence);
+        let linkage = self
+            .d
+            .sequences
+            .get(sequence)
+            .is_some_and(|held| held.linkage);
+        let mut removed = 0usize;
+        let mut survivors: Vec<ItemId> = Vec::new();
+        for (start, end) in merged.iter().rev().copied() {
+            // The clips this range cuts: every one it runs through, or
+            // the named ones it runs through.
+            let targets: Vec<ItemId> = if all_lanes {
+                sequence_lanes
+                    .iter()
+                    .flat_map(|lane| self.d.items.index().on_lane(*lane).collect::<Vec<_>>())
+                    .filter(|(_, from, to)| *from < end && *to > start)
+                    .map(|(id, _, _)| id)
+                    .collect()
+            } else {
+                items
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        self.d
+                            .items
+                            .get(*id)
+                            .is_some_and(|item| item.start < end && item.start + item.len > start)
+                    })
+                    .collect()
+            };
+            if targets.is_empty() {
+                continue;
+            }
+            let mut touched: BTreeSet<LaneId> = BTreeSet::new();
+            let mut inside: Vec<ItemId> = Vec::new();
+            for id in targets {
+                let Some(item) = self.d.items.get(id).cloned() else {
+                    continue;
+                };
+                touched.insert(item.lane);
+                // Cut at both ends, then the pieces are the clip and
+                // whatever tails the cuts made; the ones lying wholly
+                // inside the range are the ones that go.
+                let mut pieces = vec![id];
+                if let Some(tail) = self.split_one(id, end, TickDur::ZERO)? {
+                    pieces.push(tail);
+                }
+                if let Some(tail) = self.split_one(id, start, TickDur::ZERO)? {
+                    pieces.push(tail);
+                }
+                for piece in pieces {
+                    let Some(held) = self.d.items.get(piece) else {
+                        continue;
+                    };
+                    if held.start >= start && held.start + held.len <= end {
+                        inside.push(piece);
+                    } else if !all_lanes && !survivors.contains(&piece) {
+                        survivors.push(piece);
+                    }
+                }
+            }
+            if inside.is_empty() {
+                continue;
+            }
+            for id in &inside {
+                self.take_out(*id)?;
+            }
+            survivors.retain(|id| !inside.contains(id));
+            // Close up: every lane, or the lanes cut - with the other
+            // lanes following a cut main lane while linkage is on.
+            let mut closing: BTreeSet<LaneId> = if all_lanes {
+                sequence_lanes.iter().copied().collect()
+            } else {
+                touched.clone()
+            };
+            if !all_lanes
+                && linkage
+                && sequence_lanes
+                    .first()
+                    .is_some_and(|main| touched.contains(main))
+            {
+                closing.extend(sequence_lanes.iter().copied());
+            }
+            for lane in closing {
+                self.shift_lane(lane, end, start - end, &[])?;
+            }
+            removed += 1;
+        }
+        if removed > 0 {
+            self.sweep_transitions(sequence)?;
+            self.out.count = Some(removed);
+            if !all_lanes && !survivors.is_empty() {
+                survivors
+                    .sort_by_key(|id| self.d.items.get(*id).map_or(Tick::ZERO, |item| item.start));
+                self.out.selection = Some(survivors);
+            }
         }
         Ok(())
     }

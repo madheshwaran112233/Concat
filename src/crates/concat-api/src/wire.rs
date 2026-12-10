@@ -358,6 +358,19 @@ pub enum TrimEdge {
     End,
 }
 
+/// The three two-sided trims.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrimMode {
+    /// The clip stays, its window moves.
+    Slip,
+    /// The clip moves, neighbours trim.
+    Slide,
+    /// The cut after it moves.
+    Roll,
+}
+
 /// A lane's two toggles.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -1561,6 +1574,34 @@ pub fn shape_cards() -> Vec<(String, ShapeStyle)> {
         },
     ));
     cards.push((
+        "burst".to_owned(),
+        m::ShapeStyle {
+            kind: m::ShapeKind::Star,
+            points: 12,
+            inner_radius: 0.78,
+            ..base()
+        },
+    ));
+    cards.push((
+        "badge".to_owned(),
+        m::ShapeStyle {
+            kind: m::ShapeKind::Circle,
+            fill: None,
+            stroke: Some(white),
+            stroke_width: 0.09,
+            ..base()
+        },
+    ));
+    cards.push((
+        "sparkle".to_owned(),
+        m::ShapeStyle {
+            kind: m::ShapeKind::Star,
+            points: 4,
+            inner_radius: 0.18,
+            ..base()
+        },
+    ));
+    cards.push((
         "double-arrow".to_owned(),
         m::ShapeStyle {
             kind: m::ShapeKind::Arrow,
@@ -2057,6 +2098,11 @@ pub enum Command {
         #[serde(default)]
         ripple: bool,
     },
+    TrimModeClip {
+        clip_id: String,
+        mode: TrimMode,
+        delta: f64,
+    },
     SplitClips {
         clip_ids: Vec<String>,
         time: f64,
@@ -2193,6 +2239,29 @@ pub enum Command {
         timeline_id: String,
         index: usize,
     },
+    AddMarker {
+        timeline_id: String,
+        time: f64,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        color: Option<String>,
+    },
+    UpdateMarker {
+        timeline_id: String,
+        marker_id: String,
+        #[serde(default)]
+        time: Option<f64>,
+        #[serde(default)]
+        name: Option<String>,
+        /// Absent leaves it; empty clears it to the window's own.
+        #[serde(default)]
+        color: Option<String>,
+    },
+    RemoveMarker {
+        timeline_id: String,
+        marker_id: String,
+    },
     SetCover {
         #[serde(default)]
         cover: Option<Cover>,
@@ -2217,6 +2286,11 @@ pub enum Command {
         media_id: String,
         #[serde(default)]
         marks: Option<BeatMarks>,
+    },
+    SetMediaFolder {
+        media_id: String,
+        #[serde(default)]
+        folder: Option<String>,
     },
 }
 
@@ -2976,6 +3050,19 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
             delta: distance(*delta, "delta")?,
             ripple: *ripple,
         },
+        W::TrimModeClip {
+            clip_id,
+            mode,
+            delta,
+        } => D::TrimModeClip {
+            item: id(clip_id)?,
+            mode: match mode {
+                TrimMode::Slip => doc::TrimMode::Slip,
+                TrimMode::Slide => doc::TrimMode::Slide,
+                TrimMode::Roll => doc::TrimMode::Roll,
+            },
+            delta: distance(*delta, "delta")?,
+        },
         W::SplitClips { clip_ids, time } => D::SplitClips {
             items: ids(clip_ids)?,
             at: place(*time, "time")?,
@@ -3178,6 +3265,37 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
             family: family.clone(),
             path: path.clone(),
         },
+        W::AddMarker {
+            timeline_id,
+            time,
+            name,
+            color,
+        } => D::AddMarker {
+            sequence: id(timeline_id)?,
+            at: floored(time, "time")?,
+            name: name.clone(),
+            color: color.as_deref().map(colour).transpose()?,
+        },
+        W::UpdateMarker {
+            timeline_id,
+            marker_id,
+            time,
+            name,
+            color,
+        } => D::UpdateMarker {
+            sequence: id(timeline_id)?,
+            marker: id(marker_id)?,
+            at: time.map(|time| floored(&time, "time")).transpose()?,
+            name: name.clone(),
+            color: color.as_deref().map(colour_or_none).transpose()?,
+        },
+        W::RemoveMarker {
+            timeline_id,
+            marker_id,
+        } => D::RemoveMarker {
+            sequence: id(timeline_id)?,
+            marker: id(marker_id)?,
+        },
         W::RemoveFont { family } => D::RemoveFont {
             family: family.clone(),
         },
@@ -3191,6 +3309,10 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                 ColorRange::Limited => m::ColorRange::Limited,
                 ColorRange::Full => m::ColorRange::Full,
             }),
+        },
+        W::SetMediaFolder { media_id, folder } => D::SetMediaFolder {
+            media: id(media_id)?,
+            folder: folder.clone(),
         },
         W::SetMediaBeats { media_id, marks } => D::SetMediaBeats {
             media: id(media_id)?,
