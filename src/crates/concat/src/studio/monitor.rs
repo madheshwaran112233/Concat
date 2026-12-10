@@ -38,6 +38,9 @@ impl Studio {
         // folder included: that is what names a cutout's masks, and
         // without it the monitor would show every cutout as shot.
         let project_dir = std::path::PathBuf::from(session.path());
+        // Taken now: the render-cache check below borrows the studio
+        // mutably, so the session borrow cannot live until the end.
+        let settings = session.frame();
         let (width, height) = self.output_size();
         // The flattening is the document's, not the frame's: kept between
         // frames of an unchanged document and handed over by pointer, so
@@ -147,7 +150,6 @@ impl Studio {
             }
         }
         let clips = own.map(std::sync::Arc::new).unwrap_or(clips);
-        let settings = session.frame();
         if !painted_all {
             self.paint_titles(width, height);
         }
