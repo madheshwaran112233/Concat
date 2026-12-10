@@ -31,6 +31,13 @@ use crate::ui::{MediaFilter, MediaItemData, MediaKind};
 #[derive(Clone, Debug)]
 pub enum MediaMsg {
     FilterChanged(MediaFilter),
+    /// The bin search text: every word must appear in a card's name,
+    /// path or folder.
+    SearchChanged(String),
+    /// Narrow to one bin folder by name; empty is every folder.
+    FolderChanged(String),
+    /// File every selected card under `folder` (empty: the root).
+    MoveSelectedToFolder(String),
     /// 0 added, 1 name, 2 kind.
     SortChanged(i32),
     /// A card clicked, by its row. `toggle` (Ctrl/Cmd) adds or removes
@@ -92,6 +99,10 @@ pub struct MediaBin {
     /// through the card in the visible order (#696).
     anchor: Option<String>,
     pub filter: MediaFilter,
+    /// The search text narrowing the bin; empty narrows nothing.
+    pub search: String,
+    /// The folder narrowing the bin; empty is every folder.
+    pub folder: String,
     /// 0 = Added, 1 = Name, 2 = Kind
     pub sort: usize,
     /// The cards' pictures by media id.
@@ -111,6 +122,8 @@ impl Default for MediaBin {
             selected: HashSet::new(),
             anchor: None,
             filter: MediaFilter::All,
+            search: String::new(),
+            folder: String::new(),
             sort: 0,
             thumbs: HashMap::new(),
             waves: Default::default(),
@@ -124,6 +137,23 @@ impl MediaBin {
     pub fn update(&mut self, msg: MediaMsg, studio: &mut Studio) {
         match msg {
             MediaMsg::FilterChanged(filter) => self.filter = filter,
+            MediaMsg::SearchChanged(text) => self.search = text,
+            MediaMsg::FolderChanged(folder) => self.folder = folder,
+            MediaMsg::MoveSelectedToFolder(folder) => {
+                let folder = folder.trim().to_owned();
+                let commands: Vec<Command> = self
+                    .selected
+                    .iter()
+                    .filter_map(|id| doc_view::parse::<MediaId>(id))
+                    .map(|media| Command::SetMediaFolder {
+                        media,
+                        folder: (!folder.is_empty()).then(|| folder.clone()),
+                    })
+                    .collect();
+                if !commands.is_empty() {
+                    studio.apply(Command::Batch { commands });
+                }
+            }
             MediaMsg::SortChanged(index) => self.sort = (index.max(0) as usize).min(2),
             MediaMsg::Select { row, toggle, range } => {
                 let Some(id) = self
@@ -203,6 +233,9 @@ impl MediaBin {
                 );
             }
             MediaMsg::Imported(results) => {
+                let before: HashSet<String> = doc_view::bin(studio.committed())
+                    .map(|(id, _)| id.to_string())
+                    .collect();
                 let mut commands = Vec::new();
                 let mut failures = Vec::new();
                 for result in results {
@@ -216,6 +249,43 @@ impl MediaBin {
                 let added = commands.len();
                 if !commands.is_empty() {
                     studio.apply(Command::Batch { commands });
+                }
+                // Ask once for the batch, when that is the remembered
+                // mode: the videos just added, with the resolution
+                // and the remembering on the sheet. Always makes them
+                // on the next art scan and Never leaves them; neither
+                // asks. The larger-than-1080p line can keep a batch
+                // of small files from asking at all.
+                if studio.prefs.scrub_copies()
+                    && studio.prefs.proxy_import_mode() == crate::prefs::ProxyImportMode::Ask
+                    && studio.confirm.is_none()
+                {
+                    let videos: Vec<(String, bool)> = doc_view::bin(studio.committed())
+                        .filter(|(id, item)| {
+                            !before.contains(&id.to_string())
+                                && item.kind == model::MediaKind::Video
+                                && !item.placeholder
+                        })
+                        .filter_map(|(id, item)| {
+                            let size = item.size?;
+                            Some((
+                                id.to_string(),
+                                concat_host::proxy::larger_than_1080p(
+                                    size.width.get(),
+                                    size.height.get(),
+                                ),
+                            ))
+                        })
+                        .collect();
+                    let only_large = studio.prefs.proxy_only_large();
+                    if videos.iter().any(|(_, large)| !only_large || *large) {
+                        studio.confirm = Some(crate::studio::Confirm::CreateProxies {
+                            media: videos.into_iter().map(|(id, _)| id).collect(),
+                            resolution: studio.prefs.proxy_resolution(),
+                            remember: crate::prefs::ProxyImportMode::Ask,
+                            only_large,
+                        });
+                    }
                 }
                 if let Some(error) = failures.first() {
                     studio.notify(&probe_error(error), true);
@@ -349,6 +419,8 @@ impl MediaBin {
     fn visible<'a>(&self, doc: &'a Model) -> Vec<Card<'a>> {
         let mut visible: Vec<Card<'a>> = cards(doc)
             .filter(|item| Self::shows(self.filter, item))
+            .filter(|item| self.folder.is_empty() || item.folder.as_deref() == Some(&self.folder))
+            .filter(|item| Self::matches(&self.search, item))
             .collect();
         match self.sort {
             // Added: the import order, as the document keeps it.
@@ -369,6 +441,29 @@ impl MediaBin {
             _ => {}
         }
         visible
+    }
+
+    /// Whether a card answers the search: every word in its name,
+    /// path or folder, case aside. Empty search answers everything.
+    fn matches(search: &str, item: &Media) -> bool {
+        let haystack = format!(
+            "{} {} {}",
+            item.name.to_lowercase(),
+            item.path.to_lowercase(),
+            item.folder.as_deref().unwrap_or_default().to_lowercase()
+        );
+        search
+            .to_lowercase()
+            .split_whitespace()
+            .all(|word| haystack.contains(word))
+    }
+
+    /// The folders in use, sorted, for the folder picker.
+    pub fn folders(&self, doc: &Model) -> Vec<String> {
+        let mut folders: Vec<String> = cards(doc).filter_map(|item| item.folder.clone()).collect();
+        folders.sort();
+        folders.dedup();
+        folders
     }
 
     /// The cards, as Slint shows them.
@@ -417,6 +512,30 @@ impl MediaBin {
                     wave,
                     selected: self.selected.contains(&item.id),
                     preparing: concat_host::proxy::progress(&item.path).unwrap_or(-1.0),
+                    // The badge under the preparing line's place: the
+                    // proxy's size once it is there and in use, off
+                    // when the card turned it off, nothing when there
+                    // is none to speak of.
+                    proxy_label: if item.kind != model::MediaKind::Video
+                        || !studio.prefs.scrub_copies()
+                    {
+                        String::new()
+                    } else if studio.proxy_disabled(&item.id) {
+                        t("mediaPane.proxyOff")
+                    } else if concat_host::scheduler()
+                        .pool()
+                        .proxy_of(std::path::Path::new(&item.path))
+                        .is_some()
+                    {
+                        tf(
+                            "mediaPane.proxyReady",
+                            &[&studio.prefs.proxy_resolution().short_side()],
+                        )
+                    } else {
+                        String::new()
+                    }
+                    .into(),
+                    placeholder: item.placeholder,
                 }
             })
             .collect()
@@ -604,6 +723,38 @@ mod tests {
             bin.by_row(project.doc(), 5).expect("row 5").id,
             project.id("s1")
         );
+    }
+
+    #[test]
+    fn search_and_folders_narrow_the_bin() {
+        let mut bin = MediaBin::default();
+        let mut project = project();
+        // File Zebra under B-roll through the document command.
+        let zebra = doc_view::parse::<MediaId>(&project.id("v1")).expect("id");
+        project.bench.apply(&Command::SetMediaFolder {
+            media: zebra,
+            folder: Some("B-roll".into()),
+        });
+        assert_eq!(bin.folders(project.doc()), ["B-roll"]);
+        bin.folder = "B-roll".into();
+        let names: Vec<String> = bin
+            .visible(project.doc())
+            .iter()
+            .map(|item| item.name.clone())
+            .collect();
+        assert_eq!(names, ["Zebra.mp4"]);
+        bin.folder.clear();
+        bin.search = "apple mov".into();
+        let names: Vec<String> = bin
+            .visible(project.doc())
+            .iter()
+            .map(|item| item.name.clone())
+            .collect();
+        assert_eq!(names, ["apple.mov"], "every word must match");
+        bin.search = "b-roll".into();
+        assert_eq!(bin.visible(project.doc()).len(), 1, "folder is searchable");
+        bin.search = "nothing-here".into();
+        assert!(bin.visible(project.doc()).is_empty());
     }
 
     #[test]

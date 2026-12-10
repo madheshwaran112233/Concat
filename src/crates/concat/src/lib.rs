@@ -683,6 +683,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         app.set_app_menu_items(ModelRc::from(models.bar.clone()));
         app.set_transcribers(ModelRc::from(models.transcribers.clone()));
         app.set_voices(ModelRc::from(models.voices.clone()));
+        app.set_vision_models(ModelRc::from(models.vision_models.clone()));
         app.set_versions(ModelRc::from(models.versions.clone()));
         app.set_version_details(ModelRc::from(models.version_details.clone()));
         editor.set_seats(ModelRc::from(models.seats.clone()));
@@ -1113,6 +1114,17 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_media_sort_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Media(MediaMsg::SortChanged(index)));
     }));
+    editor.on_media_search_changed(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Media(MediaMsg::SearchChanged(text.to_string())));
+    }));
+    editor.on_media_folder_changed(on_window!(|state, folder: SharedString| {
+        state.handle(Msg::Media(MediaMsg::FolderChanged(folder.to_string())));
+    }));
+    editor.on_media_move_to_folder(on_window!(|state, folder: SharedString| {
+        state.handle(Msg::Media(MediaMsg::MoveSelectedToFolder(
+            folder.to_string(),
+        )));
+    }));
     editor.on_media_select(on_window!(|state, row: i32, toggle: bool, range: bool| {
         state.handle(Msg::Media(MediaMsg::Select { row, toggle, range }));
     }));
@@ -1217,11 +1229,22 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_library_apply_transition(on_window!(|state, id: SharedString| {
         state.apply_transition(id.as_str());
     }));
-    editor.on_library_save_template(on_window!(|state| {
-        state.save_template();
+    editor.on_library_save_template(on_window!(|state, name: SharedString| {
+        state.save_template(name.as_str());
     }));
     editor.on_library_use_template(on_window!(|state, path: SharedString| {
         state.use_template(path.as_str());
+    }));
+    editor.on_library_rename_template(on_window!(
+        |state, path: SharedString, name: SharedString| {
+            state.rename_template(path.as_str(), name.as_str());
+        }
+    ));
+    editor.on_library_delete_template(on_window!(|state, path: SharedString| {
+        state.delete_template(path.as_str());
+    }));
+    editor.on_library_template_search_changed(on_window!(|state, text: SharedString| {
+        state.template_query = text.to_string();
     }));
     // Nothing borrowed: the dialog is asked on a turn of its own, and the
     // files it answers with are imported there; see `host::after_dialog`.
@@ -1412,6 +1435,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_save_frame(on_window!(|state| {
         state.save_frame_as();
     }));
+    editor.on_save_thumbnail(on_window!(|state| {
+        state.save_thumbnail_as();
+    }));
     editor.on_clip_dragged(on_lanes!(|state, seconds: f32, pixels: f32| {
         state.clip_dragged(seconds, pixels);
     }));
@@ -1516,6 +1542,39 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         backdrop.on_frame(on_lanes!(|state, fill: bool| {
             state.frame_selected(fill);
+        }));
+    }
+    {
+        let reframe = app.global::<Reframe>();
+        reframe.on_set_aspect(on_lanes!(|state, index: i32| {
+            state.reframe_aspect = index.clamp(0, 2);
+        }));
+        reframe.on_set_manual(on_lanes!(|state, x: f32, y: f32| {
+            state.reframe_manual = (x.clamp(-0.5, 0.5), y.clamp(-0.5, 0.5));
+        }));
+        reframe.on_apply(on_lanes!(|state| {
+            state.auto_reframe();
+        }));
+    }
+    {
+        let markers = app.global::<Markers>();
+        markers.on_add(on_lanes!(|state, name: SharedString| {
+            state.add_marker(name.as_str());
+        }));
+        markers.on_rename_nearest(on_lanes!(|state, name: SharedString| {
+            state.rename_nearest_marker(name.as_str());
+        }));
+        markers.on_cycle_colour_nearest(on_lanes!(|state| {
+            state.cycle_nearest_marker_colour();
+        }));
+        markers.on_remove_nearest(on_lanes!(|state| {
+            state.remove_nearest_marker();
+        }));
+        markers.on_jump(on_lanes!(|state, id: SharedString| {
+            state.jump_to_marker(id.as_str());
+        }));
+        markers.on_search(on_lanes!(|state, text: SharedString, forward: bool| {
+            state.search_clips(text.as_str(), forward);
         }));
     }
     // The Speed tab's curve: each verb edits the clip as it is previewed,
@@ -1667,6 +1726,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_beats_cut(on_window!(|state| {
         state.cut_on_beats();
+    }));
+    editor.on_beats_add_markers(on_window!(|state| {
+        state.markers_from_beats();
     }));
     editor.on_chain_toggle(on_window!(|state, audio: bool, index: i32| {
         state.chain_toggle(audio, index);
@@ -1833,6 +1895,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 |studio, _, _, paths| studio.handle(Msg::Sounds(SoundsMsg::Import(paths))),
             );
         });
+        sounds.on_generate_synth(on_window!(|state| {
+            state.handle(Msg::Sounds(SoundsMsg::GenerateSynth));
+        }));
         sounds.on_preview(on_window!(|state, id: SharedString| {
             state.handle(Msg::Sounds(SoundsMsg::Preview(id.to_string())));
         }));
@@ -2135,6 +2200,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 }
                 state.prefs.save(&state.host.dirs);
                 if let Some(lost) = lost {
+                    state.settings.conflict_warning =
+                        i18n::tf("shortcuts.conflictWarning", &[&keymap::name(lost)]);
                     state.notify(
                         &i18n::tf("shortcuts.unboundNow", &[&keymap::name(lost)]),
                         false,
@@ -2278,8 +2345,25 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         state.confirm_accepted();
     }));
     app.on_confirm_dismissed(on_window!(|state| {
-        state.confirm = None;
+        state.confirm_dismissed();
     }));
+    app.on_confirm_version_chosen(on_window!(|state, index: i32| {
+        state.confirm_version_chosen(index);
+    }));
+    app.on_confirm_proxy_resolution_changed(on_window!(|state, index: i32| {
+        state.confirm_proxy_resolution(index);
+    }));
+    app.on_confirm_proxy_remember_changed(on_window!(|state, index: i32| {
+        state.confirm_proxy_remember(index);
+    }));
+    app.on_confirm_proxy_only_large_changed(on_window!(|state, on: bool| {
+        state.confirm_proxy_only_large(on);
+    }));
+    app.on_confirm_silence_changed(on_window!(
+        |state, threshold: f32, minimum: f32, padding: f32| {
+            state.confirm_silence(threshold, minimum, padding);
+        }
+    ));
 
     app.on_relink_all(on_window!(|state| {
         state.handle(Msg::Relink(RelinkMsg::RelinkAll));
@@ -2445,6 +2529,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_export_bitrate_changed(on_window!(|state, mbps: f32| {
         state.handle(Msg::Export(ExportMsg::BitrateChanged(mbps)));
     }));
+    app.on_export_platform_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Export(ExportMsg::PlatformChanged(index)));
+    }));
+    app.on_export_range_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Export(ExportMsg::RangeChanged(index)));
+    }));
     app.on_export_again(on_window!(|state| {
         state.handle(Msg::Export(ExportMsg::Again));
     }));
@@ -2502,6 +2592,18 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_settings_proxies_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::ProxiesChanged(on)));
+    }));
+    app.on_settings_performance_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Settings(SettingsMsg::PerformanceChanged(index)));
+    }));
+    app.on_settings_proxy_resolution_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Settings(SettingsMsg::ProxyResolutionChanged(index)));
+    }));
+    app.on_settings_proxy_import_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Settings(SettingsMsg::ProxyImportChanged(index)));
+    }));
+    app.on_settings_proxy_only_large_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Settings(SettingsMsg::ProxyOnlyLargeChanged(on)));
     }));
     app.on_settings_remember_layout_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::RememberLayoutChanged(on)));
@@ -2668,6 +2770,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_captions_export_srt(on_window!(|state| {
         state.handle(Msg::Captions(CaptionsMsg::ExportSrt));
     }));
+    app.on_captions_translate_es(on_window!(|state| {
+        state.handle(Msg::Captions(CaptionsMsg::Translate("es")));
+    }));
+    app.on_captions_translate_hi(on_window!(|state| {
+        state.handle(Msg::Captions(CaptionsMsg::Translate("hi")));
+    }));
     // The same answers from the library's Captions page, on a desk.
     editor.on_captions_shown(on_window!(|state, shown: bool| {
         state.handle(Msg::Captions(CaptionsMsg::Shown(shown)));
@@ -2701,6 +2809,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_captions_export_srt(on_window!(|state| {
         state.handle(Msg::Captions(CaptionsMsg::ExportSrt));
+    }));
+    editor.on_captions_translate_es(on_window!(|state| {
+        state.handle(Msg::Captions(CaptionsMsg::Translate("es")));
+    }));
+    editor.on_captions_translate_hi(on_window!(|state| {
+        state.handle(Msg::Captions(CaptionsMsg::Translate("hi")));
     }));
     app.global::<Speech>().on_closed(on_window!(|state| {
         state.handle(Msg::Speech(SpeechMsg::Close));
@@ -2800,9 +2914,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             },
                         ),
                         "export" => state.handle(Msg::Export(ExportMsg::Open)),
-                        "template" => state.save_template(),
+                        "template" => state.save_template(""),
                         "speech" => state.handle(Msg::Speech(SpeechMsg::Open)),
                         "clear-cache" => state.clear_project_cache(),
+                        "snapshot-version" => state.snapshot_version(),
+                        "project-history" => state.offer_history(),
+                        "backup-project" => state.backup_project(),
                         "settings" => state.handle(Msg::Settings(SettingsMsg::Open)),
                         "close-project" => {
                             // Back to the launch screen, not out of the

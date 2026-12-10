@@ -39,7 +39,7 @@ pub enum MonitorMsg {
     /// A scrub has rested on a picture that was only the nearest one at
     /// hand: the exact frame is wanted now.
     Refine,
-    /// The quality picker: 0 full, 1 half, 2 quarter.
+    /// The quality picker: 0 full, 1 half, 2 quarter, 3 adaptive.
     QualityChanged(i32),
     /// A project opened: the monitor starts clean and may complain again.
     Opened,
@@ -130,6 +130,9 @@ pub struct MonitorPane {
     /// it does not - and the trade is the window's, not the document's,
     /// so it is remembered here and not saved.
     quality: HashMap<String, usize>,
+    /// Adaptive's controller per timeline, beside `quality`: the tier
+    /// it is actually compositing at while the picker says Adaptive.
+    adaptive: HashMap<String, AdaptiveQuality>,
     /// When the request out now was sent.
     asked: Option<std::time::Instant>,
     /// How the frames of the current playback arrived.
@@ -174,6 +177,16 @@ impl Cadence {
         self.last = Some(index);
     }
 
+    /// How many timeline frames a frame of `index` will count as
+    /// skipped, asked before it is counted: what Adaptive judges by,
+    /// beside the wait.
+    fn skipped_before(&self, index: i64) -> u32 {
+        match self.last {
+            Some(last) if index > last + 1 => u32::try_from(index - last - 1).unwrap_or(u32::MAX),
+            _ => 0,
+        }
+    }
+
     /// Logs what was counted and starts over.
     fn report(&mut self, fps: f64) {
         if self.shown > 0 {
@@ -186,6 +199,115 @@ impl Cadence {
             );
         }
         *self = Self::default();
+    }
+}
+
+/// Adaptive playback quality: starts at Half, drops a tier when
+/// frames consistently miss their deadline, and climbs back - Half,
+/// then Full - only after sustained headroom. Pure and counted in
+/// frames, so the whole policy is unit-tested without a clock.
+///
+/// The two directions are held apart on purpose, or the tier would
+/// flap around one threshold: a miss is a wait past the whole frame
+/// interval (or a timeline frame skipped outright), counted over a
+/// rolling window so an intermittent stutter still drops; headroom
+/// is a wait under half the interval with nothing skipped, and it
+/// must hold for far longer than the window that drops. A cooldown
+/// after every change keeps either direction from answering the
+/// frames the change itself disturbed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdaptiveQuality {
+    /// The tier in effect: 0 full, 1 half, 2 quarter.
+    tier: usize,
+    /// The last [`Self::WINDOW`] frames' misses, oldest first.
+    misses: std::collections::VecDeque<bool>,
+    /// Consecutive frames with headroom, for climbing back.
+    headroom: u32,
+    /// Frames since the tier last changed, for the cooldown.
+    since_change: u32,
+}
+
+impl Default for AdaptiveQuality {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AdaptiveQuality {
+    /// Frames of history a drop is judged over.
+    const WINDOW: usize = 30;
+    /// Misses in that window that drop a tier: over a quarter of the
+    /// frames late is a playback nobody would call smooth, and one
+    /// bad patch of eight in a row reaches it too.
+    const MISSES_TO_DROP: usize = 8;
+    /// Consecutive headroom frames that climb a tier: about four
+    /// seconds at 30 fps, long enough that a quiet stretch of an
+    /// otherwise heavy cut does not bounce the tier up and down.
+    const HEADROOM_TO_CLIMB: u32 = 120;
+    /// Frames after a change in which no further change is made,
+    /// whichever way: the new tier gets a second to show what it does.
+    const COOLDOWN: u32 = 30;
+
+    /// Adaptive as it starts: Half, no history.
+    pub fn new() -> Self {
+        AdaptiveQuality {
+            tier: 1,
+            misses: std::collections::VecDeque::new(),
+            headroom: 0,
+            // The first drop need not wait out a cooldown for a change
+            // that never happened.
+            since_change: Self::COOLDOWN,
+        }
+    }
+
+    /// The tier in effect: 0 full, 1 half, 2 quarter.
+    pub fn tier(&self) -> usize {
+        self.tier
+    }
+
+    /// One played frame that waited `wait` for a frame interval of
+    /// `interval`, with `skipped` timeline frames never shown before
+    /// it. Returns the tier in effect after it.
+    pub fn observe(
+        &mut self,
+        wait: std::time::Duration,
+        interval: std::time::Duration,
+        skipped: u32,
+    ) -> usize {
+        self.since_change = self.since_change.saturating_add(1);
+        let missed = skipped > 0 || wait > interval;
+        self.misses.push_back(missed);
+        if self.misses.len() > Self::WINDOW {
+            self.misses.pop_front();
+        }
+        // Headroom is stricter than not missing: half the interval to
+        // spare and nothing skipped. A frame between the two is
+        // neither, and breaks the run a climb needs.
+        if skipped == 0 && wait * 2 < interval {
+            self.headroom = self.headroom.saturating_add(1);
+        } else {
+            self.headroom = 0;
+        }
+        if self.since_change < Self::COOLDOWN {
+            return self.tier;
+        }
+        let misses = self.misses.iter().filter(|missed| **missed).count();
+        if misses >= Self::MISSES_TO_DROP && self.tier < 2 {
+            self.tier += 1;
+            self.changed();
+        } else if self.headroom >= Self::HEADROOM_TO_CLIMB && self.tier > 0 {
+            self.tier -= 1;
+            self.changed();
+        }
+        self.tier
+    }
+
+    /// A change made: the history that argued for it is spent, and
+    /// the cooldown starts.
+    fn changed(&mut self) {
+        self.misses.clear();
+        self.headroom = 0;
+        self.since_change = 0;
     }
 }
 
@@ -217,8 +339,36 @@ impl MonitorPane {
                 let fps = f64::from(studio.frame_rate());
                 let wait = self.asked.take().map(|at| at.elapsed()).unwrap_or_default();
                 if spec.moving && result.is_ok() {
-                    self.cadence
-                        .count((spec.time * fps + 1e-6).floor() as i64, wait);
+                    let index = (spec.time * fps + 1e-6).floor() as i64;
+                    // Adaptive judges the same arrival the cadence
+                    // counts: the wait against the frame interval,
+                    // and the frames that never showed.
+                    if self.quality_of(studio.doc(), studio.prefs.playback_quality().index()) == 3
+                        && fps > 0.0
+                        && let Some(id) = doc_view::showing(studio.doc())
+                    {
+                        let skipped = self.cadence.skipped_before(index);
+                        let interval = std::time::Duration::from_secs_f64(1.0 / fps);
+                        let before = self
+                            .adaptive
+                            .get(&id.to_string())
+                            .map_or(1, AdaptiveQuality::tier);
+                        let after = self
+                            .adaptive
+                            .entry(id.to_string())
+                            .or_default()
+                            .observe(wait, interval, skipped);
+                        if after != before {
+                            log::info!(
+                                "playback: adaptive quality {} -> {} (wait {}, {} skipped)",
+                                ["Full", "Half", "Quarter"][before],
+                                ["Full", "Half", "Quarter"][after],
+                                concat_log::span(wait),
+                                skipped,
+                            );
+                        }
+                    }
+                    self.cadence.count(index, wait);
                 } else if !spec.moving {
                     self.cadence.report(fps);
                 }
@@ -241,9 +391,21 @@ impl MonitorPane {
                 }
             }
             MonitorMsg::QualityChanged(index) => {
+                let index = (index.max(0) as usize).min(3);
                 if let Some(id) = doc_view::showing(studio.doc()) {
-                    self.quality
-                        .insert(id.to_string(), (index.max(0) as usize).min(2));
+                    self.quality.insert(id.to_string(), index);
+                    // Adaptive chosen afresh starts at Half again, as
+                    // it does at a launch.
+                    if index == 3 {
+                        self.adaptive.insert(id.to_string(), AdaptiveQuality::new());
+                    }
+                }
+                // Remembered for the next launch, Adaptive included:
+                // a quality picked for this machine's sake should not
+                // have to be picked again every morning.
+                if let Some(chosen) = crate::prefs::PlaybackQuality::at(index) {
+                    studio.prefs.playback_quality = Some(chosen);
+                    studio.prefs.save(&studio.host.dirs);
                 }
                 self.request(studio, Lane::Main);
             }
@@ -312,13 +474,42 @@ impl MonitorPane {
         }
     }
 
-    /// The quality tier for the sequence showing: 0 full, 1 half, 2
-    /// quarter. Half until chosen, and chosen for each timeline apart.
-    pub fn quality_of(&self, doc: &Model) -> usize {
+    /// The quality picker for the sequence showing: 0 full, 1 half, 2
+    /// quarter, 3 adaptive. Chosen for each timeline apart, and a
+    /// timeline not chosen for yet starts where the last launch left
+    /// the picker (`fallback`, Half until ever chosen).
+    pub fn quality_of(&self, doc: &Model, fallback: usize) -> usize {
         doc_view::showing(doc)
             .and_then(|id| self.quality.get(&id.to_string()))
             .copied()
-            .unwrap_or(1)
+            .unwrap_or_else(|| fallback.min(3))
+    }
+
+    /// The tier actually composited for the sequence showing: the
+    /// picker's own, or Adaptive's current tier while it is picked.
+    pub fn effective_quality_of(&self, doc: &Model, fallback: usize) -> usize {
+        match self.quality_of(doc, fallback) {
+            3 => doc_view::showing(doc)
+                .and_then(|id| self.adaptive.get(&id.to_string()))
+                .map_or(1, AdaptiveQuality::tier),
+            tier => tier,
+        }
+    }
+
+    /// What the monitor says beside the picker while Adaptive is
+    /// picked - "Adaptive \u{b7} Half" - so the tier in effect is
+    /// never a guess; empty for a fixed tier, whose picker row
+    /// already says it.
+    pub fn quality_label(&self, doc: &Model, fallback: usize) -> String {
+        if self.quality_of(doc, fallback) != 3 {
+            return String::new();
+        }
+        let tier = match self.effective_quality_of(doc, fallback) {
+            0 => t("common.full"),
+            2 => t("previewPane.quarter"),
+            _ => t("previewPane.half"),
+        };
+        tf("previewPane.adaptiveTier", &[&tier])
     }
 
     /// The frame's size at a quality tier: the output scaled, rounded to
@@ -369,7 +560,10 @@ impl MonitorPane {
         if !refine {
             self.rest.stop();
         }
-        let quality = self.quality_of(studio.doc());
+        // Adaptive composites at its controller's tier; the picker
+        // index itself (3) is never a size.
+        let quality =
+            self.effective_quality_of(studio.doc(), studio.prefs.playback_quality().index());
         let (width, height) = Self::frame_size(quality, studio.output_size());
         let Some((clips, settings)) = studio.preview_clips() else {
             return;
@@ -437,7 +631,7 @@ impl MonitorPane {
                     let monitor = monitor.clone();
                     let settings = settings.clone();
                     let ahead = if spec.moving {
-                        concat_media::prefetch::AHEAD
+                        concat_media::prefetch::ahead()
                     } else {
                         2
                     };
@@ -541,15 +735,120 @@ mod tests {
         let mut pane = MonitorPane::default();
         let mut bench = doc_view::bench::Bench::new();
         let first = doc_view::showing(bench.doc()).expect("a timeline");
-        assert_eq!(pane.quality_of(bench.doc()), 1);
+        assert_eq!(pane.quality_of(bench.doc(), 1), 1);
         pane.quality.insert(first.to_string(), 2);
-        assert_eq!(pane.quality_of(bench.doc()), 2);
+        assert_eq!(pane.quality_of(bench.doc(), 1), 2);
         bench.apply(&Command::AddTimeline);
         assert_ne!(doc_view::showing(bench.doc()), Some(first));
         assert_eq!(
-            pane.quality_of(bench.doc()),
+            pane.quality_of(bench.doc(), 1),
             1,
             "another timeline has its own"
         );
+    }
+    #[test]
+    fn adaptive_starts_at_half_and_drops_to_quarter_on_consistent_misses() {
+        let ms = std::time::Duration::from_millis;
+        let interval = ms(33);
+        let mut adaptive = AdaptiveQuality::new();
+        assert_eq!(adaptive.tier(), 1, "starts at Half");
+        // A few late frames are a patch, not a verdict.
+        for _ in 0..7 {
+            assert_eq!(adaptive.observe(ms(50), interval, 0), 1);
+        }
+        // The eighth miss in the window drops to Quarter.
+        assert_eq!(adaptive.observe(ms(50), interval, 0), 2);
+        // And no further: Quarter is the floor.
+        for _ in 0..40 {
+            assert_eq!(adaptive.observe(ms(90), interval, 3), 2);
+        }
+    }
+
+    #[test]
+    fn adaptive_drops_on_skipped_frames_and_intermittent_misses() {
+        let ms = std::time::Duration::from_millis;
+        let interval = ms(33);
+        // Skipped timeline frames count as misses however fast the
+        // frames that did show arrived.
+        let mut adaptive = AdaptiveQuality::new();
+        for _ in 0..8 {
+            adaptive.observe(ms(5), interval, 1);
+        }
+        assert_eq!(adaptive.tier(), 2);
+        // Intermittent: every third frame late is still consistent.
+        let mut adaptive = AdaptiveQuality::new();
+        for frame in 0..24 {
+            let wait = if frame % 3 == 0 { ms(60) } else { ms(20) };
+            adaptive.observe(wait, interval, 0);
+        }
+        assert_eq!(adaptive.tier(), 2, "8 misses in the window drop");
+        // Rare misses never reach the count.
+        let mut adaptive = AdaptiveQuality::new();
+        for frame in 0..90 {
+            let wait = if frame % 10 == 0 { ms(60) } else { ms(20) };
+            adaptive.observe(wait, interval, 0);
+        }
+        assert_eq!(adaptive.tier(), 1);
+    }
+
+    #[test]
+    fn adaptive_climbs_back_only_after_sustained_headroom() {
+        let ms = std::time::Duration::from_millis;
+        let interval = ms(33);
+        let mut adaptive = AdaptiveQuality::new();
+        for _ in 0..8 {
+            adaptive.observe(ms(50), interval, 0);
+        }
+        assert_eq!(adaptive.tier(), 2);
+        // Fast frames, but not yet sustained: still Quarter through
+        // the cooldown and most of the headroom run.
+        for _ in 0..119 {
+            assert_eq!(adaptive.observe(ms(8), interval, 0), 2);
+        }
+        assert_eq!(adaptive.observe(ms(8), interval, 0), 1, "back to Half");
+        // Another sustained run climbs to Full, and no further.
+        for _ in 0..120 {
+            adaptive.observe(ms(8), interval, 0);
+        }
+        assert_eq!(adaptive.tier(), 0);
+        for _ in 0..240 {
+            assert_eq!(adaptive.observe(ms(8), interval, 0), 0);
+        }
+        // From Full, consistent misses drop one tier at a time.
+        for _ in 0..8 {
+            adaptive.observe(ms(50), interval, 0);
+        }
+        assert_eq!(adaptive.tier(), 1);
+    }
+
+    #[test]
+    fn adaptive_does_not_flap_around_a_threshold() {
+        let ms = std::time::Duration::from_millis;
+        let interval = ms(33);
+        let mut adaptive = AdaptiveQuality::new();
+        for _ in 0..8 {
+            adaptive.observe(ms(50), interval, 0);
+        }
+        assert_eq!(adaptive.tier(), 2);
+        // Frames that merely keep up - inside the interval, but with
+        // no headroom to spare - never climb back, however long.
+        for _ in 0..600 {
+            assert_eq!(adaptive.observe(ms(25), interval, 0), 2);
+        }
+        // Headroom broken by one ordinary frame starts the run over.
+        for _ in 0..119 {
+            adaptive.observe(ms(8), interval, 0);
+        }
+        adaptive.observe(ms(25), interval, 0);
+        for _ in 0..119 {
+            assert_eq!(adaptive.observe(ms(8), interval, 0), 2);
+        }
+        assert_eq!(adaptive.observe(ms(8), interval, 0), 1);
+        // The cooldown holds the new tier even if misses resume at
+        // once: no change inside it, then the drop lands.
+        for _ in 0..29 {
+            assert_eq!(adaptive.observe(ms(80), interval, 0), 1);
+        }
+        assert_eq!(adaptive.observe(ms(80), interval, 0), 2);
     }
 }

@@ -15,6 +15,7 @@
 
 use concat_core::Halt;
 use concat_doc::model::{ColorSpace, Frame};
+use concat_host::creator_tools::{ExportQueue, ExportRange, PLATFORM_PRESETS};
 use concat_host::export::{self, ExportSpec};
 use concat_media::ColorRange;
 
@@ -55,6 +56,10 @@ pub enum ExportMsg {
     HdrChanged(bool),
     /// The target bitrate field, in Mbps: the bitrate becomes a custom one.
     BitrateChanged(f32),
+    /// Platform preset: 0 the timeline's own, then PLATFORM_PRESETS.
+    PlatformChanged(i32),
+    /// Range: 0 whole timeline, 1 selected clips, 2 playhead to end.
+    RangeChanged(i32),
     /// Back to the form after a finished or failed render.
     Again,
     /// Pick the destination folder.
@@ -76,6 +81,21 @@ pub enum ExportMsg {
     },
     /// The render's worker is done: the file written, or why not.
     Finished(Result<String, Halt>),
+}
+
+/// One export waiting in the background queue: a snapshot of the edit
+/// and every choice, taken when it was queued, so editing goes on.
+struct QueuedExport {
+    id: u64,
+    project: concat_doc::Document<concat_doc::model::Model>,
+    project_dir: std::path::PathBuf,
+    spec: ExportSpec,
+    width: u32,
+    height: u32,
+    num: i64,
+    den: i64,
+    range: Option<ExportRange>,
+    gif: bool,
 }
 
 /// The export sheet's state.
@@ -103,6 +123,13 @@ pub struct ExportPane {
     pub written: String,
     /// When the render started, for a real ETA.
     started_at: Option<std::time::Instant>,
+    /// 0 = the timeline's own shape, else PLATFORM_PRESETS[platform - 1].
+    pub platform: i32,
+    /// 0 whole, 1 selected clips, 2 playhead to end.
+    pub range_mode: i32,
+    queue: ExportQueue,
+    queued: std::collections::VecDeque<QueuedExport>,
+    running_id: Option<u64>,
 }
 
 impl Default for ExportPane {
@@ -124,6 +151,11 @@ impl Default for ExportPane {
             message: String::new(),
             written: String::new(),
             started_at: None,
+            platform: 0,
+            range_mode: 0,
+            queue: ExportQueue::new(),
+            queued: std::collections::VecDeque::new(),
+            running_id: None,
         }
     }
 }
@@ -168,6 +200,12 @@ impl ExportPane {
                     self.custom = true;
                 }
             }
+            ExportMsg::PlatformChanged(index) => {
+                self.platform = index.clamp(0, PLATFORM_PRESETS.len() as i32);
+            }
+            ExportMsg::RangeChanged(index) => {
+                self.range_mode = index.clamp(0, 2);
+            }
             ExportMsg::Again => {
                 self.phase = ExportPhase::Idle;
                 self.progress = 0.0;
@@ -210,6 +248,9 @@ impl ExportPane {
             ExportMsg::Overwrite => self.begin(studio, true),
             ExportMsg::Cancel => {
                 studio.host.exporter.cancel();
+                self.queue.cancel_all();
+                self.queued.clear();
+                self.running_id = None;
                 self.phase = ExportPhase::Idle;
                 self.progress = 0.0;
             }
@@ -222,30 +263,45 @@ impl ExportPane {
                         self.started_at = Some(std::time::Instant::now());
                     }
                     self.progress = fraction.clamp(0.0, 1.0);
+                    if let Some(id) = self.running_id {
+                        self.queue.report(id, self.progress);
+                    }
                     self.stage = stage;
                 }
             }
             ExportMsg::Finished(Ok(written)) => {
+                if let Some(id) = self.running_id.take() {
+                    self.queue.finish(id, true, written.clone());
+                }
                 self.phase = ExportPhase::Done;
                 self.progress = 1.0;
                 self.written = written;
                 studio.notify(&t("export.exportFinished"), false);
+                self.start_next_queued(studio);
             }
             // Cancelled: nothing to say. Asked for through the sheet, it
             // already went back to idle; stopped any other way, it does
             // so here rather than go on showing an export that has ended.
             ExportMsg::Finished(Err(Halt::Cancelled)) => {
+                if let Some(id) = self.running_id.take() {
+                    self.queue.cancel(id);
+                }
                 if self.phase == ExportPhase::Running {
                     self.phase = ExportPhase::Idle;
                     self.progress = 0.0;
                 }
+                self.start_next_queued(studio);
             }
             // A failure is said whatever the sheet shows: Cancel pressed
             // as an export was failing does not make its failure a cancel.
             ExportMsg::Finished(Err(Halt::Failed(error))) => {
+                if let Some(id) = self.running_id.take() {
+                    self.queue.finish(id, false, error.clone());
+                }
                 self.phase = ExportPhase::Failed;
                 self.message = error.clone();
                 studio.notify(&tf("export.exportFailed", &[&error]), true);
+                self.start_next_queued(studio);
             }
         }
     }
@@ -465,10 +521,15 @@ impl ExportPane {
             self.message = t("export.nameNeedsToBeAFileName");
             return;
         };
+        let preset = self.platform_preset();
         let output = format!(
             "{}/{name}.{}",
             self.folder.trim_end_matches('/'),
-            self.codec(studio).container()
+            if preset.is_some_and(|p| p.gif) {
+                "gif"
+            } else {
+                self.codec(studio).container()
+            }
         );
         // A file already there is replaced once the person has said so:
         // the confirmation sheet asks, and its answer comes back as
@@ -478,14 +539,6 @@ impl ExportPane {
             studio.confirm = Some(crate::studio::Confirm::ReplaceExport { path: output });
             return;
         }
-        let job = match studio.host.exporter.begin() {
-            Ok(job) => job,
-            Err(error) => {
-                self.phase = ExportPhase::Failed;
-                self.message = error;
-                return;
-            }
-        };
         let Some(session) = studio.session.as_ref() else {
             return;
         };
@@ -498,7 +551,10 @@ impl ExportPane {
             codec: self.codec(studio),
             ten_bit: self.deep(studio),
             rate_mode: concat_media::RateMode::Average,
-            bitrate_kbps: self.target_kbps(studio),
+            bitrate_kbps: preset
+                .map(|p| p.bitrate_kbps)
+                .filter(|kbps| *kbps > 0)
+                .unwrap_or_else(|| self.target_kbps(studio)),
             // Video range, what every player and every platform expects.
             color_range: ColorRange::Limited,
             hdr: self.hdr(studio),
@@ -514,11 +570,94 @@ impl ExportPane {
         // whose window does not answer a touch for five.
         let project = session.document();
         let project_dir = std::path::PathBuf::from(session.path());
-        let (width, height) = self.size(studio);
-        let (num, den) = self.rate(studio);
+        let (width, height) = preset
+            .map(concat_host::creator_tools::preset_frame)
+            .unwrap_or_else(|| self.size(studio));
+        let (num, den) = preset
+            .map(|p| (i64::from(p.fps), 1))
+            .unwrap_or_else(|| self.rate(studio));
+        let range = self.chosen_range(studio);
+        let label = format!("{name} · {}", preset.map_or("Timeline", |p| p.name));
+        let id = self.queue.enqueue(label);
+        self.queued.push_back(QueuedExport {
+            id,
+            project,
+            project_dir,
+            spec,
+            width,
+            height,
+            num,
+            den,
+            range,
+            gif: preset.is_some_and(|p| p.gif),
+        });
+        if self.running_id.is_some() {
+            studio.notify(&t("export.queued"), false);
+            return;
+        }
+        self.start_next_queued(studio);
+    }
+
+    fn platform_preset(&self) -> Option<&'static concat_host::creator_tools::PlatformPreset> {
+        usize::try_from(self.platform - 1)
+            .ok()
+            .and_then(|index| PLATFORM_PRESETS.get(index))
+    }
+
+    /// The range the sheet asks for, if any: the selected clips' span,
+    /// or the playhead to the end.
+    fn chosen_range(&self, studio: &Studio) -> Option<ExportRange> {
+        let duration = f64::from(studio.duration());
+        match self.range_mode {
+            1 => {
+                let spans: Vec<(f64, f64)> = doc_view::items(studio.committed())
+                    .into_iter()
+                    .filter(|(id, _)| studio.selection.contains(&id.to_string()))
+                    .map(|(_, item)| (doc_view::start_s(&item), doc_view::end_s(&item)))
+                    .collect();
+                let start = spans.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
+                let end = spans.iter().map(|s| s.1).fold(0.0, f64::max);
+                ExportRange::clamped(start, end, duration)
+            }
+            2 => ExportRange::clamped(f64::from(studio.playhead), duration, duration),
+            _ => None,
+        }
+    }
+
+    /// Starts the next queued export in the background. Its snapshot is
+    /// already taken, so the sheet can close and editing go on.
+    fn start_next_queued(&mut self, studio: &mut Studio) {
+        if self.running_id.is_some() {
+            return;
+        }
+        let Some(next) = self.queued.pop_front() else {
+            return;
+        };
+        let job = match studio.host.exporter.begin() {
+            Ok(job) => job,
+            Err(error) => {
+                self.queue.finish(next.id, false, error.clone());
+                self.phase = ExportPhase::Failed;
+                self.message = error;
+                return;
+            }
+        };
+        self.queue.start_next();
+        self.running_id = Some(next.id);
+        let QueuedExport {
+            project,
+            project_dir,
+            spec,
+            width,
+            height,
+            num,
+            den,
+            range,
+            gif,
+            ..
+        } = next;
         let titles = std::sync::Arc::clone(&studio.host.titles);
         let monitor = studio.host.monitor.clone();
-
         studio.pause();
         self.phase = ExportPhase::Running;
         self.progress = 0.0;
@@ -557,7 +696,9 @@ impl ExportPane {
                 // titles are painted there too. Where no helper starts - a
                 // sandbox that forbids it - or when CONCAT_EXPORT_IN_PROCESS
                 // is set, the export runs here.
-                if std::env::var_os("CONCAT_EXPORT_IN_PROCESS").is_none()
+                if range.is_none()
+                    && !gif
+                    && std::env::var_os("CONCAT_EXPORT_IN_PROCESS").is_none()
                     && let Ok(program) = std::env::current_exe()
                 {
                     let apart = concat_host::export_apart::Order::new(
@@ -589,6 +730,12 @@ impl ExportPane {
                 };
                 let titles = titles.into_iter().map(|title| title.clip).collect();
                 let mut request = export::request_for(&project, &project_dir, &spec, titles);
+                if let Some(range) = range {
+                    export::apply_range(&mut request, range);
+                }
+                if gif {
+                    request.output = format!("{}.concat-gif.mp4", spec.output);
+                }
                 request.width = width;
                 request.height = height;
                 request.rate_num = num;
@@ -617,7 +764,16 @@ impl ExportPane {
                 // thread (#324); see `Monitor::off_thread`. None there or
                 // without a GPU, and the render then opens what it can.
                 let compositor = monitor.off_thread();
-                export::run_on(&request, compositor, cancel, &mut report)
+                let rendered = export::run_on(&request, compositor, cancel, &mut report);
+                match (rendered, gif) {
+                    (Ok(temp), true) => {
+                        let fps = (num / den.max(1)).clamp(1, 30) as u32;
+                        let done = export::gif_from_video(&temp, &spec.output, fps);
+                        let _ = std::fs::remove_file(&temp);
+                        done
+                    }
+                    (other, _) => other,
+                }
             },
             |studio, _, _, result| studio.handle(Msg::Export(ExportMsg::Finished(result))),
         );
@@ -750,6 +906,26 @@ impl ExportPane {
             message: self.message.as_str().into(),
             done_size: bytes(self.size_bytes(studio)).into(),
             empty: clips == 0,
+            platform: self.platform,
+            platforms: {
+                let mut names: Vec<SharedString> = vec![t("export.platformTimeline").into()];
+                names.extend(
+                    PLATFORM_PRESETS
+                        .iter()
+                        .map(|p| format!("{} · {}×{}", p.name, p.width, p.height).into()),
+                );
+                ModelRc::new(VecModel::from(names))
+            },
+            range_mode: self.range_mode,
+            queue_label: {
+                let pending = self.queue.pending();
+                if pending > 1 {
+                    tf("export.queuePending", &[&pending])
+                } else {
+                    String::new()
+                }
+                .into()
+            },
         }
     }
 }

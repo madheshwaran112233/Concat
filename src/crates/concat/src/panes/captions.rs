@@ -85,6 +85,8 @@ pub enum CaptionsMsg {
     ExportSrt,
     /// Where they go.
     ExportSrtTo(PathBuf),
+    /// Translate every caption with the offline glossary ("es"/"hi").
+    Translate(&'static str),
     /// A row of the caption list clicked: with `range`, every row from the
     /// last one clicked; with `toggle`, the row added or taken out.
     ListClicked {
@@ -380,6 +382,34 @@ impl CaptionsPane {
             CaptionsMsg::ImportSrtFrom(path) => self.import_srt(studio, &path),
             CaptionsMsg::ExportSrt => self.ask_export_srt(studio),
             CaptionsMsg::ExportSrtTo(path) => self.export_srt(studio, &path),
+            CaptionsMsg::Translate(lang) => {
+                let rows = list_rows(studio);
+                let (mut covered, mut total) = (0usize, 0usize);
+                let edits: Vec<CaptionEdit> = rows
+                    .iter()
+                    .filter_map(|row| {
+                        let translated = concat_host::creator_tools::translate(&row.text, lang);
+                        covered += translated.covered;
+                        total += translated.total;
+                        (translated.text != row.text && !translated.text.trim().is_empty())
+                            .then_some(CaptionEdit::SetText {
+                                item: row.id,
+                                text: translated.text,
+                            })
+                    })
+                    .collect();
+                if edits.is_empty() {
+                    self.message = t("captions.noCaptionsToExport");
+                    return;
+                }
+                edit_captions(studio, edits);
+                let percent = if total == 0 {
+                    100
+                } else {
+                    covered * 100 / total
+                };
+                studio.notify(&tf("captions.translated", &[&percent]), false);
+            }
             CaptionsMsg::ListClicked {
                 index,
                 range,
