@@ -1,0 +1,32 @@
+format = 2
+
+[effect]
+id = "concat.upscale-lanczos"
+name = "Upscale Lanczos (not AI)"
+kind = "effect"
+category = "Clean"
+order = 44
+intensity = "sharpness"
+description = "Lanczos-style resampling plus sharpening for enlarging soft footage. Honestly not AI - for model upscale use Enhance (Real-ESRGAN) in the inspector."
+
+[[param]]
+key = "sharpness"
+label = "Sharpness"
+min = 0
+max = 200
+default = 60
+step = 1
+unit = "%"
+
+[[param]]
+key = "detail"
+label = "Detail"
+min = 0
+max = 100
+default = 50
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

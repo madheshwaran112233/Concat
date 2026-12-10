@@ -1,0 +1,20 @@
+[effect]
+id = "concat.voice-enhancer"
+name = "Voice Enhancer"
+kind = "audio"
+category = "Clean"
+order = 46
+intensity = "amount"
+description = "One click for speech: rumble and hiss out, presence up, level evened, loudness set for the platforms."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[ffmpeg]
+chain = "highpass=f=80,afftdn=nf={fixed(0 - 25 - amount / 100 * 20, 1)}:nr={fixed(6 + amount / 100 * 18, 1)},equalizer=f=3000:t=q:w=0.9:g={fixed(1 + amount / 100 * 3, 2)},deesser=i={fixed(amount / 100 * 0.5, 2)},acompressor=threshold=0.25:ratio=3:attack=15:release=140,loudnorm=I=-16.0:TP=-1.5:LRA=11"

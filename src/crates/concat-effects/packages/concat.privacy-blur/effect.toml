@@ -1,0 +1,70 @@
+format = 2
+
+[effect]
+id = "concat.privacy-blur"
+name = "Privacy Blur (approx.)"
+kind = "effect"
+category = "Blur"
+order = 44
+intensity = "strength"
+description = "Blurs/pixelates an ellipse region you place over a face or plate. Approximation: no face model runs - position and size are yours, keyframe them to follow."
+
+[[param]]
+key = "x"
+label = "Centre X"
+min = 0
+max = 100
+default = 50
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "y"
+label = "Centre Y"
+min = 0
+max = 100
+default = 40
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "width"
+label = "Width"
+min = 2
+max = 100
+default = 24
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "height"
+label = "Height"
+min = 2
+max = 100
+default = 30
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "strength"
+label = "Strength"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[[param]]
+key = "mode"
+label = "Mode"
+type = "enum"
+min = 0
+max = 1
+default = 0
+step = 1
+values = [0, 1]
+labels = ["Pixelate", "Blur"]
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

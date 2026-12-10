@@ -1,0 +1,20 @@
+[effect]
+id = "concat.reverb-vocal"
+name = "Reverb: Vocal"
+kind = "audio"
+category = "Space"
+order = 35
+intensity = "size"
+description = "A short, bright space that sits behind a voice instead of over it."
+
+[[param]]
+key = "size"
+label = "Size"
+min = 0
+max = 100
+default = 40
+step = 1
+unit = "%"
+
+[ffmpeg]
+chain = "aecho=0.8:0.85:{round(18 + size / 100 * 40)}|{round(37 + size / 100 * 70)}|{round(61 + size / 100 * 110)}:0.28|0.18|0.10"

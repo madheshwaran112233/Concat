@@ -1,0 +1,13 @@
+[[case]]
+name = "default"
+chain = "aformat=channel_layouts=stereo,stereowiden=delay=12.0:feedback=0.40:crossfeed=0.20:drymix=0.9,alimiter=limit=0.95"
+
+[[case]]
+name = "minimum"
+at = "min"
+chain = "aformat=channel_layouts=stereo,stereowiden=delay=4.0:feedback=0.20:crossfeed=0.30:drymix=0.9,alimiter=limit=0.95"
+
+[[case]]
+name = "maximum"
+at = "max"
+chain = "aformat=channel_layouts=stereo,stereowiden=delay=20.0:feedback=0.60:crossfeed=0.10:drymix=0.9,alimiter=limit=0.95"

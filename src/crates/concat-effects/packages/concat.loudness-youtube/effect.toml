@@ -1,0 +1,10 @@
+[effect]
+id = "concat.loudness-youtube"
+name = "Loudness: YouTube"
+kind = "audio"
+category = "Clean"
+order = 43
+description = "Normalises to YouTube's -14 LUFS, true peak held under -1 dB."
+
+[ffmpeg]
+chain = "loudnorm=I=-14.0:TP=-1.0:LRA=11"

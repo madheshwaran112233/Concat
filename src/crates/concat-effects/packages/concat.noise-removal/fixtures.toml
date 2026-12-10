@@ -1,0 +1,13 @@
+[[case]]
+name = "default"
+chain = "highpass=f=70,afftdn=nf=-41.0:nr=24.8,agate=threshold=0.068:ratio=4:attack=5:release=180"
+
+[[case]]
+name = "minimum"
+at = "min"
+chain = "highpass=f=70,afftdn=nf=-20.0:nr=8.0,agate=threshold=0.020:ratio=4:attack=5:release=180"
+
+[[case]]
+name = "maximum"
+at = "max"
+chain = "highpass=f=70,afftdn=nf=-55.0:nr=36.0,agate=threshold=0.100:ratio=4:attack=5:release=180"

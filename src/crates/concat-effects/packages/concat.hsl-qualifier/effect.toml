@@ -1,0 +1,256 @@
+format = 2
+
+[effect]
+id = "concat.hsl-qualifier"
+name = "HSL Qualifier"
+kind = "effect"
+category = "Color"
+order = 16
+description = "Eight hue bands (red to magenta), each with its own hue shift, saturation and luminance. The secondary-colour panel, working locally on the picture."
+
+[[param]]
+key = "red_hue"
+group = "Red"
+label = "Red hue"
+min = -60
+max = 60
+default = 0
+step = 1
+unit = "deg"
+
+[[param]]
+key = "red_sat"
+group = "Red"
+label = "Red saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "red_lum"
+group = "Red"
+label = "Red luminance"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "orange_hue"
+group = "Orange"
+label = "Orange hue"
+min = -60
+max = 60
+default = 0
+step = 1
+unit = "deg"
+
+[[param]]
+key = "orange_sat"
+group = "Orange"
+label = "Orange saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "orange_lum"
+group = "Orange"
+label = "Orange luminance"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "yellow_hue"
+group = "Yellow"
+label = "Yellow hue"
+min = -60
+max = 60
+default = 0
+step = 1
+unit = "deg"
+
+[[param]]
+key = "yellow_sat"
+group = "Yellow"
+label = "Yellow saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "yellow_lum"
+group = "Yellow"
+label = "Yellow luminance"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "green_hue"
+group = "Green"
+label = "Green hue"
+min = -60
+max = 60
+default = 0
+step = 1
+unit = "deg"
+
+[[param]]
+key = "green_sat"
+group = "Green"
+label = "Green saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "green_lum"
+group = "Green"
+label = "Green luminance"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "aqua_hue"
+group = "Aqua"
+label = "Aqua hue"
+min = -60
+max = 60
+default = 0
+step = 1
+unit = "deg"
+
+[[param]]
+key = "aqua_sat"
+group = "Aqua"
+label = "Aqua saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "aqua_lum"
+group = "Aqua"
+label = "Aqua luminance"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "blue_hue"
+group = "Blue"
+label = "Blue hue"
+min = -60
+max = 60
+default = 0
+step = 1
+unit = "deg"
+
+[[param]]
+key = "blue_sat"
+group = "Blue"
+label = "Blue saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "blue_lum"
+group = "Blue"
+label = "Blue luminance"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "purple_hue"
+group = "Purple"
+label = "Purple hue"
+min = -60
+max = 60
+default = 0
+step = 1
+unit = "deg"
+
+[[param]]
+key = "purple_sat"
+group = "Purple"
+label = "Purple saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "purple_lum"
+group = "Purple"
+label = "Purple luminance"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "magenta_hue"
+group = "Magenta"
+label = "Magenta hue"
+min = -60
+max = 60
+default = 0
+step = 1
+unit = "deg"
+
+[[param]]
+key = "magenta_sat"
+group = "Magenta"
+label = "Magenta saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "magenta_lum"
+group = "Magenta"
+label = "Magenta luminance"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"
+
+[card]
+params = { "blue_sat" = 60, "orange_sat" = 30 }

@@ -1,0 +1,50 @@
+format = 2
+
+[effect]
+id = "concat.sky-replace"
+name = "Sky Replace (approx.)"
+kind = "effect"
+category = "Scenery"
+order = 46
+intensity = "strength"
+description = "Replaces bright/blue sky in the top of frame with a gradient. Approximation by colour and position - no sky segmentation model; keep Horizon above rooftops/trees."
+
+[[param]]
+key = "horizon"
+label = "Horizon"
+min = 5
+max = 95
+default = 45
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "strength"
+label = "Strength"
+min = 0
+max = 100
+default = 85
+step = 1
+unit = "%"
+
+[[param]]
+key = "top"
+label = "Top colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 4281545523
+step = 1
+
+[[param]]
+key = "bottom"
+label = "Horizon colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 4293586152
+step = 1
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

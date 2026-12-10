@@ -1,0 +1,35 @@
+format = 2
+
+[effect]
+id = "concat.skin-tone-protection"
+name = "Skin Tone Protection"
+kind = "effect"
+category = "Color"
+order = 17
+intensity = "amount"
+description = "Holds skin hues near natural: excess orange/red saturation on skin-like pixels is pulled back. Place after a strong grade. A hue heuristic, not face detection."
+
+[[param]]
+key = "amount"
+label = "Protection"
+min = 0
+max = 100
+default = 70
+step = 1
+unit = "%"
+
+[[param]]
+key = "warmth"
+label = "Allowed warmth"
+min = -50
+max = 50
+default = 0
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"
+
+[card]
+params = { amount = 90 }

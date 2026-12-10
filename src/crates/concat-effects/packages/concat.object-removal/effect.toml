@@ -1,0 +1,76 @@
+format = 2
+
+[effect]
+id = "concat.object-removal"
+name = "Object Removal (approx.)"
+kind = "effect"
+category = "Clean"
+order = 45
+description = "Covers an ellipse region with a clone offset from beside it, blurred at the edge. Honest local approximation - not AI inpainting; works best on plain backgrounds."
+
+[[param]]
+key = "x"
+label = "Centre X"
+min = 0
+max = 100
+default = 50
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "y"
+label = "Centre Y"
+min = 0
+max = 100
+default = 50
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "width"
+label = "Width"
+min = 2
+max = 100
+default = 20
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "height"
+label = "Height"
+min = 2
+max = 100
+default = 20
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "clone_x"
+label = "Clone from X offset"
+min = -80
+max = 80
+default = 25
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "clone_y"
+label = "Clone from Y offset"
+min = -80
+max = 80
+default = 0
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "feather"
+label = "Feather"
+min = 0
+max = 100
+default = 40
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

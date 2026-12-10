@@ -1,0 +1,3 @@
+[[case]]
+name = "default"
+chain = "loudnorm=I=-14.0:TP=-1.0:LRA=11"

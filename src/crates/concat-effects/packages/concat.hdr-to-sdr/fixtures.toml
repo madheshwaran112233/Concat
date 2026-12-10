@@ -1,0 +1,21 @@
+# Grey through the tone curves, computed from the shader maths.
+
+[[probe]]
+name = "default"
+input = [0.25, 0.25, 0.25, 1]
+expect = [0.1461, 0.1461, 0.1461, 1]
+tolerance = 0.02
+
+[[probe]]
+name = "minimum"
+at = "min"
+input = [0.25, 0.25, 0.25, 1]
+expect = [0.0273, 0.0273, 0.0273, 1]
+tolerance = 0.02
+
+[[probe]]
+name = "maximum"
+at = "max"
+input = [0.25, 0.25, 0.25, 1]
+expect = [0.178, 0.178, 0.178, 1]
+tolerance = 0.02

@@ -1,0 +1,20 @@
+[effect]
+id = "concat.noise-removal"
+name = "Noise Removal"
+kind = "audio"
+category = "Clean"
+order = 47
+intensity = "strength"
+description = "Stronger cleanup for a noisy room: hum, hiss and the gaps between words."
+
+[[param]]
+key = "strength"
+label = "Strength"
+min = 0
+max = 100
+default = 60
+step = 1
+unit = "%"
+
+[ffmpeg]
+chain = "highpass=f=70,afftdn=nf={fixed(0 - 20 - strength / 100 * 35, 1)}:nr={fixed(8 + strength / 100 * 28, 1)},agate=threshold={fixed(0.02 + strength / 100 * 0.08, 3)}:ratio=4:attack=5:release=180"
