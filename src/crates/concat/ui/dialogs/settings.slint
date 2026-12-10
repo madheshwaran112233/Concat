@@ -84,6 +84,14 @@ export struct SettingsData {
     playhead-step: int,
     /// large files get a smaller copy for playback
     proxies: bool,
+    /// performance mode: 0 Smooth, 1 Balanced, 2 Eco
+    performance: int,
+    /// the short side proxies are written at: 0 = 1080p, 1 = 720p, 2 = 480p
+    proxy-resolution: int,
+    /// proxies on import: 0 Always, 1 Never, 2 Ask
+    proxy-import: int,
+    /// only videos larger than 1080p get proxies on import
+    proxy-only-large: bool,
     /// a launch opens with the panels and the window where the last
     /// session left them
     remember-layout: bool,
@@ -148,6 +156,8 @@ export struct SettingsData {
     /// is. A key pressed while this is set binds instead of dispatching,
     /// and Escape puts it back to "".
     capturing: string,
+    /// The last conflict on the Shortcuts page, or "".
+    shortcut-warning: string,
 }
 
 // Accuracy, as pips rather than a number: five little bars say "third of five"
@@ -657,6 +667,7 @@ component ShortcutRow inherits Rectangle {
 export component SettingsDialog inherits Sheet {
     in property <SettingsData> data;
     in property <[ModelData]> transcribers;
+    in property <[ModelData]> vision-models;
     in property <[ModelData]> voices;
     /// the releases a person can switch to, newest first, and beside each
     /// the day it came out - or that it is this one
@@ -697,6 +708,10 @@ export component SettingsDialog inherits Sheet {
     /// `playhead-step`.
     callback playhead-step-changed(index: int);
     callback proxies-changed(on: bool);
+    callback performance-changed(index: int);
+    callback proxy-resolution-changed(index: int);
+    callback proxy-import-changed(index: int);
+    callback proxy-only-large-changed(on: bool);
     callback remember-layout-changed(on: bool);
     callback gpu-changed(on: bool);
     callback magnetic-changed(on: bool);
@@ -1079,6 +1094,56 @@ export component SettingsDialog inherits Sheet {
                     switched(on) => { root.proxies-changed(on); }
                 }
 
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.performance");
+                    hint: I18n.t("settings.performanceHint");
+                    choices: [
+                        I18n.t("settings.performanceSmooth"),
+                        I18n.t("settings.performanceBalanced"),
+                        I18n.t("settings.performanceEco"),
+                    ];
+                    choice: root.data.performance;
+                    chose(index) => { root.performance-changed(index); }
+                    open: false;
+                }
+
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.proxyResolution");
+                    hint: I18n.t("settings.proxyResolutionHint");
+                    choices: ["1080p", "720p", "480p"];
+                    choice: root.data.proxy-resolution;
+                    choice-enabled: root.data.proxies;
+                    chose(index) => { root.proxy-resolution-changed(index); }
+                    open: false;
+                }
+
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.proxyImport");
+                    hint: I18n.t("settings.proxyImportHint");
+                    choices: [
+                        I18n.t("settings.proxyAlways"),
+                        I18n.t("settings.proxyNever"),
+                        I18n.t("settings.proxyAsk"),
+                    ];
+                    choice: root.data.proxy-import;
+                    choice-enabled: root.data.proxies;
+                    chose(index) => { root.proxy-import-changed(index); }
+                    open: false;
+                }
+
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.proxyOnlyLarge");
+                    hint: I18n.t("settings.proxyOnlyLargeHint");
+                    switchable: true;
+                    on: root.data.proxy-only-large;
+                    open: false;
+                    switched(on) => { root.proxy-only-large-changed(on); }
+                }
+
                 // On, the next launch opens with the panels where this one
                 // left them, and the window at its size. Off, every launch
                 // starts on the default arrangement.
@@ -1359,6 +1424,22 @@ export component SettingsDialog inherits Sheet {
                             font-size: Theme.fs-sm;
                             vertical-alignment: center;
                         }
+                    }
+                }
+
+                DialogSection {
+                    title: I18n.t("settings.aiModels");
+                    hint: I18n.t("settings.aiModelsNote");
+
+                    for model in root.vision-models: ModelRow {
+                        compact: root.compact;
+                        model: model;
+                        activated => { root.model-activated(model.id); }
+                        download => { root.model-download(model.id); }
+                        cancel => { root.model-cancel(model.id); }
+                        remove => { root.model-remove(model.id); }
+                        open-link => { root.model-open-link(model.id); }
+                        choose-file => { root.model-choose-file(model.id); }
                     }
                 }
             }
@@ -1863,6 +1944,20 @@ export component SettingsDialog inherits Sheet {
                     // draws its lines: a page of chords is scanned, not
                     // browsed, and cards would put a border between every
                     // key and its neighbour.
+                    if root.data.shortcut-warning != "": Rectangle {
+                        border-radius: Theme.r;
+                        background: Theme.danger-soft;
+                        HorizontalLayout {
+                            padding: 10px;
+                            Text {
+                                text: root.data.shortcut-warning;
+                                color: Theme.danger;
+                                font-size: Theme.fs-prose;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
                     VerticalLayout {
                         spacing: 2px;
 

@@ -86,6 +86,10 @@ export global Editor {
     /// bin at a file it just made; the sidebar reports a pick through
     /// `media-filter-changed` and reads the answer back from here.
     in-out property <MediaFilter> media-filter;
+    /// Bin folders for the folder picker, "All folders" first.
+    in-out property <[string]> media-folders;
+    /// The folder the bin is narrowed to; "" is every folder.
+    in-out property <int> media-folder-index;
     /// Bumped when the library should turn to its Media page: a file the
     /// editor made and put in the bin, selected, is there to be seen.
     in-out property <int> media-jump-token;
@@ -93,6 +97,9 @@ export global Editor {
     callback import-media();
     callback media-filter-changed(filter: MediaFilter);
     callback media-sort-changed(index: int);
+    callback media-search-changed(text: string);
+    callback media-folder-changed(folder: string);
+    callback media-move-to-folder(folder: string);
     callback media-select(id: int, toggle: bool, range: bool);
     /// The media bin took a press; Ctrl+A selects its cards (#696).
     callback media-focused();
@@ -131,8 +138,11 @@ export global Editor {
     /// itself picked while it is.
     in-out property <string> library-audition;
     callback library-apply-audio(effect-id: string);
-    callback library-save-template();
+    callback library-save-template(name: string);
     callback library-use-template(path: string);
+    callback library-rename-template(path: string, name: string);
+    callback library-delete-template(path: string);
+    callback library-template-search-changed(text: string);
     /// Adjustments page: import `.cube` tables as looks of the user's own,
     /// which its LUTs shelf lists.
     callback library-import-lut();
@@ -216,6 +226,7 @@ export global Editor {
     callback beats-on-changed(on: bool);
     callback beats-marks-changed(index: int);
     callback beats-cut();
+    callback beats-add-markers();
     /// The Library's sound-effect shelf: `catalogue-audio` less the three
     /// treatments, which live as switches under Basic > Treatments.
     in-out property <[CatalogueEntryData]> catalogue-audio-library;
@@ -285,6 +296,8 @@ export global Editor {
     in-out property <int> output-height;
     in-out property <int> ratio-index;
     in-out property <int> quality-index;
+    /// "Adaptive \u{b7} Half" while Adaptive is picked: the tier in effect.
+    in-out property <string> quality-label;
     in-out property <bool> playing;
     in-out property <bool> has-picture;
     in-out property <string> preview-clip-name;
@@ -444,6 +457,9 @@ export global Editor {
     in-out property <float> seconds-per-pixel;
     /// Where the cut ends, in seconds: how far the lanes can scroll to.
     in-out property <float> duration-seconds;
+    /// The render cache's current range; end <= start is none.
+    in-out property <float> cache-start;
+    in-out property <float> cache-end;
 
     callback tab-selected(index: int);
     callback tab-renamed(index: int, name: string);
@@ -503,6 +519,8 @@ export global Editor {
     callback captions-cancel();
     callback captions-import-srt();
     callback captions-export-srt();
+    callback captions-translate-es();
+    callback captions-translate-hi();
     in-out property <bool> speech-open;
     in-out property <bool> voiceover-open;
     /// The microphone while the voiceover panel is open, as positions
@@ -542,6 +560,7 @@ export global Editor {
     /// Save Video Frame As, from the picture's right-click menu: the
     /// frame at the playhead, at the output's size, as a PNG.
     callback save-frame();
+    callback save-thumbnail();
     /// The split tool pressed a clip: cut it at `seconds`.
     callback clip-split(id: string, seconds: float);
     /// A clip's volume line on the lanes dragged to `gain`, linear, 1

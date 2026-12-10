@@ -257,6 +257,15 @@ export component ContextMenu inherits Rectangle {
             border-radius: Theme.r-lg;
             clip: true;
 
+            // The menu arrives rather than appearing: a short fade
+            // with a two-pixel settle, recreated with the surface on
+            // every opening.
+            property <float> shown;
+            opacity: shown;
+            y: (1 - shown) * 2px;
+            init => { shown = 1; }
+            animate shown { duration: Theme.motion-base; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
             VerticalLayout {
                 padding: 6px;
                 alignment: start;

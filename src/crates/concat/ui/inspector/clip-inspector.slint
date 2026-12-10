@@ -46,6 +46,7 @@ import {
     ClipField,
     ClipKind,
     Keyframes,
+    Reframe,
     SelectedClipData,
     SelectedTransitionData,
 } from "../timeline/model.slint";
@@ -1877,6 +1878,8 @@ export component VideoPanel inherits VerticalLayout {
         root.commit();
     }
 
+    property <float> reframe-x: Reframe.manual-x;
+    property <float> reframe-y: Reframe.manual-y;
     property <float> scale;
     property <float> offset-x;
     property <float> offset-y;
@@ -2072,6 +2075,65 @@ export component VideoPanel inherits VerticalLayout {
                 selected: root.selected;
                 set(field, value) => { root.set(field, value); }
                 commit => { root.commit(); }
+            }
+        }
+    }
+
+    if !root.figure: Section {
+        reframe := SectionHeader {
+            title: I18n.t("clipInspector.autoReframe");
+            collapsible: true;
+            HelpButton {
+                text: I18n.t("clipInspector.autoReframeHelp");
+            }
+        }
+
+        if reframe.open: SectionBody {
+            Row {
+                label: I18n.t("clipInspector.reframeAspect");
+                SegmentedControl {
+                    options: ["9:16", "1:1", "4:5"];
+                    property <int> shown: Reframe.aspect;
+                    current: self.shown;
+                    changed shown => { self.current = self.shown; }
+                    changed(index) => { Reframe.set-aspect(index); }
+                }
+            }
+            Param {
+                label: I18n.t("clipInspector.reframeOffsetX");
+                value <=> root.reframe-x;
+                minimum: -0.5;
+                maximum: 0.5;
+                step: 0.01;
+                default-value: 0;
+                fmt: ParamFormat.centred;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { Reframe.set-manual(v, root.reframe-y); }
+            }
+            Param {
+                label: I18n.t("clipInspector.reframeOffsetY");
+                value <=> root.reframe-y;
+                minimum: -0.5;
+                maximum: 0.5;
+                step: 0.01;
+                default-value: 0;
+                fmt: ParamFormat.centred;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { Reframe.set-manual(root.reframe-x, v); }
+            }
+            Row {
+                label: "";
+                Button {
+                    label: Reframe.running
+                        ? I18n.t("clipInspector.reframing")
+                        : I18n.t("clipInspector.applyReframe");
+                    glyph: Glyph.frame;
+                    horizontal-stretch: 1;
+                    enabled: !Reframe.running;
+                    clicked => { Reframe.apply(); }
+                }
             }
         }
     }
@@ -3591,6 +3653,7 @@ export component BeatsPanel inherits VerticalLayout {
     callback on-changed(on: bool);
     callback marks-changed(index: int);
     callback cut();
+    callback add-markers();
 
     Section {
         SectionHeader {
@@ -3656,6 +3719,16 @@ export component BeatsPanel inherits VerticalLayout {
                 }
             }
             Note { text: I18n.t("beats.cutNote"); }
+            HorizontalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                padding-top: 6px;
+                Button {
+                    label: I18n.t("beats.addMarkers");
+                    block: true;
+                    clicked => { root.add-markers(); }
+                }
+            }
         }
     }
 }
