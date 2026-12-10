@@ -478,6 +478,16 @@ impl Studio {
     /// every dialog reached from a right-click menu must.
     /// https://github.com/jub0t/Concat/issues/238
     pub fn save_frame_as(&mut self) {
+        self.save_frame_or_thumbnail(false);
+    }
+
+    /// Thumbnail maker: the frame under the playhead with the export
+    /// name drawn big over it, written as a PNG.
+    pub fn save_thumbnail_as(&mut self) {
+        self.save_frame_or_thumbnail(true);
+    }
+
+    fn save_frame_or_thumbnail(&mut self, thumbnail: bool) {
         if self.playing {
             self.pause();
         }
@@ -513,10 +523,16 @@ impl Studio {
         let monitor = self.host.monitor.clone();
         let out_dir = project_dir.join("frames");
         let suggested = format!(
-            "frame-{}.png",
+            "{}-{}.png",
+            if thumbnail { "thumbnail" } else { "frame" },
             frames_timecode(self.playhead, self.frame_rate()).replace(':', ".")
         );
-        let title = t("lib.saveFrame");
+        let thumb_text = self.export.name.clone();
+        let title = if thumbnail {
+            t("previewPane.saveThumbnailAs")
+        } else {
+            t("lib.saveFrame")
+        };
         let family = t("lib.pngImage");
         // With the studio unborrowed too; see `host::after_dialog`.
         crate::host::after_dialog(
@@ -543,7 +559,15 @@ impl Studio {
                 studio.notify(&t("studio.savingFrame"), false);
                 spawn_in_project(
                     move || -> Result<concat_host::media::MediaSummary, String> {
-                        let pixels = monitor.frame(clips, &settings, spec)?;
+                        let mut pixels = monitor.frame(clips, &settings, spec)?;
+                        if thumbnail {
+                            concat_host::creator_tools::thumbnail_overlay(
+                                &mut pixels,
+                                width,
+                                height,
+                                &thumb_text,
+                            );
+                        }
                         let image = image::RgbaImage::from_raw(width, height, pixels)
                             .ok_or_else(|| "the frame came back the wrong size".to_owned())?;
                         if let Some(parent) = file.parent() {

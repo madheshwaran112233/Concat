@@ -48,14 +48,51 @@ impl Studio {
             &models.templates,
             self.saved_templates
                 .iter()
+                .filter(|template| {
+                    self.template_query.trim().is_empty()
+                        || template
+                            .name
+                            .to_lowercase()
+                            .contains(&self.template_query.trim().to_lowercase())
+                })
                 .map(|template| TemplateCardData {
                     path: template.path.clone().into(),
                     name: template.name.clone().into(),
-                    dimensions: format!("{} × {}", template.width, template.height).into(),
+                    dimensions: format!(
+                        "{} × {} · {}",
+                        template.width,
+                        template.height,
+                        tf("mediaPane.templateSlots", &[&template.slots.len()])
+                    )
+                    .into(),
+                    thumbnail: self.template_poster(template),
                 })
                 .collect(),
         );
         editor.set_templates(ModelRc::from(Rc::clone(&models.templates)));
+        {
+            let markers: Vec<MarkerData> = self
+                .markers()
+                .into_iter()
+                .map(|marker| MarkerData {
+                    id: marker.id.to_string().into(),
+                    at: marker.at.display_seconds() as f32,
+                    name: marker.name.into(),
+                    colour: marker
+                        .color
+                        .map_or(slint::Color::from_rgb_u8(240, 160, 60), |colour| {
+                            slint::Color::from_argb_u8(colour.a, colour.r, colour.g, colour.b)
+                        }),
+                })
+                .collect();
+            app.global::<Markers>()
+                .set_markers(ModelRc::new(VecModel::from(markers)));
+            let reframe = app.global::<Reframe>();
+            reframe.set_aspect(self.reframe_aspect);
+            reframe.set_manual_x(self.reframe_manual.0);
+            reframe.set_manual_y(self.reframe_manual.1);
+            reframe.set_running(self.reframe_running);
+        }
         // The User Media page's cards, rebuilt only when the catalogue,
         // the category or the saved presets change.
         {
@@ -359,6 +396,7 @@ impl Studio {
                         fade_in: doc_view::dur_secs(clip.sound.fade_in) as f32,
                         fade_out: doc_view::dur_secs(clip.sound.fade_out) as f32,
                         volume: clip.sound.volume.value as f32,
+                        wave_zoom: self.prefs.waveform_zoom(),
                         text_body: doc_view::title(clip)
                             .map(|text| text.content.as_str())
                             .unwrap_or_default()
@@ -534,6 +572,9 @@ impl Studio {
         editor.set_scroll_left(self.lanes.scroll_left);
         editor.set_seconds_per_pixel(self.lanes.seconds_per_pixel);
         editor.set_duration_seconds(self.duration());
+        let (cache_start, cache_end) = self.render_cache_bar().unwrap_or((0.0, 0.0));
+        editor.set_cache_start(cache_start);
+        editor.set_cache_end(cache_end);
         editor.set_frame_rate(self.frame_rate());
         editor.set_tool(self.lanes.tool);
         editor.set_snap(self.lanes.snap);

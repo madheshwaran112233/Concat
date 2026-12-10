@@ -85,6 +85,16 @@ impl Studio {
                 clips.push(title.clip);
             }
             painted_all = complete;
+            // The render cache stands in for its range while it is
+            // current: one rendered clip where the edit's own clips
+            // were, titles included in the render. An echo is not the
+            // document the cache was rendered from, so it draws the
+            // edit itself.
+            if self.echo.is_none()
+                && let Some((cached, file)) = self.render_cache_current()
+            {
+                clips = concat_host::render_cache::substitute(clips, &cached, &file);
+            }
             let clips = std::sync::Arc::new(clips);
             // Kept only once every title is in it, so the frame after the
             // painter is done flattens again and finds them.

@@ -1955,6 +1955,21 @@ impl Studio {
         );
         editor.set_media_selected_count(self.media.selected.len() as i32);
         editor.set_media_filter(self.media.filter);
+        let folders = self.media.folders(self.doc());
+        editor.set_media_folder_index(
+            folders
+                .iter()
+                .position(|folder| folder == &self.media.folder)
+                .map_or(0, |at| at as i32 + 1),
+        );
+        editor.set_media_folders(slint::ModelRc::from(std::rc::Rc::new(
+            slint::VecModel::from(
+                std::iter::once(t("mediaPane.allFolders"))
+                    .chain(folders)
+                    .map(slint::SharedString::from)
+                    .collect::<Vec<_>>(),
+            ),
+        )));
         editor.set_media_jump_token(self.media_jump);
         editor.set_captions_jump_token(self.captions_jump);
         editor.set_importing(false);
@@ -1969,6 +1984,7 @@ impl Studio {
                 .map_or(-1, |index| index as i32),
         );
         editor.set_quality_index(self.quality_of() as i32);
+        editor.set_quality_label(self.quality_label().into());
 
         // The Details panel, and the sheet its Modify button opens. The
         // frame, rate and duration are the active timeline's, and the panel
@@ -2026,6 +2042,7 @@ impl Studio {
         );
         sync(&models.transcribers, self.settings.transcriber_rows());
         sync(&models.voices, self.settings.voice_rows());
+        sync(&models.vision_models, self.settings.vision_rows());
         sync(&models.versions, self.settings.version_rows());
         sync(&models.version_details, self.settings.version_details());
         set_changed(
@@ -2315,6 +2332,23 @@ impl Studio {
             ),
             rule(),
         ];
+        // Colour and local-AI tools on picture clips: grade copy/compare/
+        // match, subject tracking, and marker finders. All offline.
+        if matches!(kind, Kind::Video | Kind::Image) {
+            for (row_id, label) in [
+                ("copy-grade", t("studio.copyGrade")),
+                ("compare-grade", t("studio.compareGrade")),
+                ("colour-match", t("studio.colourMatch")),
+                ("track-subject", t("studio.trackSubject")),
+                ("find-highlights", t("studio.findHighlights")),
+                ("auto-chapters", t("studio.autoChapters")),
+                ("suggest-broll", t("studio.suggestBroll")),
+                ("lip-sync-check", t("studio.lipSyncCheck")),
+            ] {
+                rows.push(action(row_id, label, Glyph::Sparkle, "", !locked));
+            }
+            rows.push(rule());
+        }
         // Split by scenes, under Split at playhead: a video's rows
         // alone, since only footage has shots to find. One row per
         // sensitivity - the menu has no submenus - with the
@@ -2325,17 +2359,17 @@ impl Studio {
             for (at, (id, label, sensitivity)) in [
                 (
                     "split-scenes-low",
-                    "studio.splitByScenesLow",
+                    t("studio.splitByScenesLow"),
                     crate::prefs::SceneSensitivity::Low,
                 ),
                 (
                     "split-scenes-medium",
-                    "studio.splitByScenesMedium",
+                    t("studio.splitByScenesMedium"),
                     crate::prefs::SceneSensitivity::Medium,
                 ),
                 (
                     "split-scenes-high",
-                    "studio.splitByScenesHigh",
+                    t("studio.splitByScenesHigh"),
                     crate::prefs::SceneSensitivity::High,
                 ),
             ]
@@ -2344,7 +2378,7 @@ impl Studio {
             {
                 rows.insert(
                     5 + at,
-                    check(id, &t(label), "", chosen == sensitivity, !locked),
+                    check(id, &label, "", chosen == sensitivity, !locked),
                 );
             }
         }
@@ -2493,7 +2527,78 @@ impl Studio {
                 voiced,
             ));
             rows.push(rule());
+            // The audio tools: silence and filler removal, ducking,
+            // balancing, and the one-click preset chains. The fuller
+            // EQ/compressor/reverb set lives in the audio library.
+            let tools = self.clip_has_sound(clip) && !locked;
+            for (id, label) in [
+                ("remove-silences", t("studio.removeSilences")),
+                (
+                    "remove-silences-timeline",
+                    t("studio.removeSilencesTimeline"),
+                ),
+                ("remove-fillers", t("studio.removeFillers")),
+                ("duck-voice", t("studio.duckUnderVoice")),
+                ("balance-levels", t("studio.balanceLevels")),
+                ("preset-voice-enhancer", t("studio.presetVoiceEnhancer")),
+                ("preset-noise-removal", t("studio.presetNoiseRemoval")),
+                ("preset-loudness-youtube", t("studio.presetLoudnessYoutube")),
+                (
+                    "preset-loudness-instagram",
+                    t("studio.presetLoudnessInstagram"),
+                ),
+                ("preset-loudness-tiktok", t("studio.presetLoudnessTiktok")),
+                ("preset-eq-voice", t("studio.presetEqVoice")),
+                ("preset-eq-music", t("studio.presetEqMusic")),
+                ("preset-compressor-voice", t("studio.presetCompressorVoice")),
+                ("preset-compressor-music", t("studio.presetCompressorMusic")),
+                ("preset-reverb-vocal", t("studio.presetReverbVocal")),
+                ("preset-mono", t("studio.presetMono")),
+                ("preset-swap", t("studio.presetSwapChannels")),
+                ("preset-widen", t("studio.presetStereoWiden")),
+            ] {
+                rows.push(action(id, label, Glyph::Waveform, "", tools));
+            }
+            let zoom = self.prefs.waveform_zoom();
+            for (id, label, at) in [
+                ("wave-zoom-1", t("studio.waveZoom1"), 1.0f32),
+                ("wave-zoom-2", t("studio.waveZoom2"), 2.0),
+                ("wave-zoom-4", t("studio.waveZoom4"), 4.0),
+            ] {
+                rows.push(check(id, &label, "", (zoom - at).abs() < 0.01, true));
+            }
+            rows.push(rule());
         }
+        // The render cache, on any clip: its span (or the selection's)
+        // rendered once and played from the file until an edit.
+        rows.push(action(
+            "jump-cut-zoom",
+            t("studio.jumpCutZoom"),
+            Glyph::Film,
+            "",
+            true,
+        ));
+        rows.push(action(
+            "render-cache",
+            t("studio.renderCache"),
+            Glyph::Film,
+            "",
+            !self.render_cache_job,
+        ));
+        rows.push(action(
+            "clear-render-cache",
+            tf(
+                "studio.clearRenderCache",
+                &[&format!(
+                    "{:.1}",
+                    self.render_cache_size() as f64 / 1_048_576.0
+                )],
+            ),
+            Glyph::Trash,
+            "",
+            self.render_cache_size() > 0,
+        ));
+        rows.push(rule());
         let audible = kind != Kind::Image;
         rows.push(check(
             "mute",
@@ -2504,6 +2609,89 @@ impl Studio {
         ));
         rows.push(check("lock", &t("studio.lockTrack"), "", locked, true));
         rows.push(rule());
+        // The two-sided trims, a second a press: slip moves the window,
+        // slide moves the clip between its neighbours, roll moves the
+        // cut after it. Reverse and loop-by-repeat beside them, the
+        // speed's keep-pitch as a check, and an explicit adjustment
+        // layer (the Adjustments page's card, named here too).
+        for (id, label) in [
+            ("slip-back", t("studio.slipBack")),
+            ("slip-forward", t("studio.slipForward")),
+            ("slide-back", t("studio.slideBack")),
+            ("slide-forward", t("studio.slideForward")),
+            ("roll-back", t("studio.rollBack")),
+            ("roll-forward", t("studio.rollForward")),
+        ] {
+            rows.push(action(id, label, Glyph::None, "", !locked));
+        }
+        rows.push(action(
+            "reverse",
+            t("common.reverse"),
+            Glyph::Reverse,
+            "",
+            !locked && matches!(kind, Kind::Video | Kind::Audio),
+        ));
+        rows.push(action(
+            "loop-clip",
+            t("studio.loopClip"),
+            Glyph::Reset,
+            "",
+            !locked,
+        ));
+        if kind.is_audible() {
+            rows.push(check(
+                "keep-pitch",
+                &t("studio.keepPitch"),
+                "",
+                clip.sound.keep_pitch,
+                !locked,
+            ));
+        }
+        rows.push(action(
+            "add-adjustment-layer",
+            t("studio.addAdjustmentLayer"),
+            Glyph::Sun,
+            "",
+            true,
+        ));
+        if self.selection.len() >= 2 && self.selection.iter().any(|held| held == id) {
+            rows.push(action(
+                "multicam-sync",
+                t("studio.multicamSync"),
+                Glyph::Waveform,
+                "",
+                !locked,
+            ));
+            rows.push(action(
+                "multicam-angle",
+                t("studio.multicamAngleSwitch"),
+                Glyph::Eye,
+                "",
+                true,
+            ));
+        }
+        rows.push(rule());
+        rows.push(action(
+            "ripple-delete",
+            t("shortcuts.rippleDelete"),
+            Glyph::Trash,
+            &keymap::label(&self.prefs, "ripple-delete"),
+            !locked,
+        ));
+        rows.push(action(
+            "lift",
+            t("shortcuts.lift"),
+            Glyph::Trash,
+            &keymap::label(&self.prefs, "lift"),
+            !locked,
+        ));
+        rows.push(action(
+            "extract",
+            t("shortcuts.extract"),
+            Glyph::Trash,
+            &keymap::label(&self.prefs, "extract"),
+            !locked,
+        ));
         rows.push(MenuItemData {
             id: "delete".into(),
             label: t("common.delete").into(),
@@ -2515,9 +2703,6 @@ impl Studio {
             checkable: false,
             checked: false,
         });
-        // One Delete, not a Delete and a Ripple Delete: whether a delete
-        // closes the gap is the tray's magnetic switch, a setting of the
-        // timeline rather than a choice to make at every clip.
         rows
     }
 
@@ -2592,6 +2777,58 @@ impl Studio {
             ));
             rows.push(rule());
         }
+        if item.kind == model::MediaKind::Video && !item.placeholder {
+            // The proxy's verbs, on the card they belong to: make or
+            // remake it at the chosen resolution, delete it, or stop
+            // reading it for this file alone. While one is being
+            // written the first two wait - deleting under the writer
+            // would only have it land again.
+            let preparing = concat_host::proxy::progress(&item.path).is_some();
+            // There, whether or not it is in use: a copy turned off
+            // can still be deleted, and remade rather than made.
+            let ready = concat_host::scheduler()
+                .pool()
+                .proxy_of(std::path::Path::new(&item.path))
+                .is_some()
+                || self.session.as_ref().is_some_and(|session| {
+                    concat_host::proxy::existing(
+                        std::path::Path::new(session.path()),
+                        &item.path,
+                        item.range.as_ref().and_then(concat_export::engine_range),
+                        self.prefs.proxy_resolution(),
+                    )
+                    .is_some()
+                });
+            let mut create = action(
+                "proxy-create",
+                if ready {
+                    t("studio.regenerateProxy")
+                } else {
+                    t("studio.createProxy")
+                },
+                Glyph::Film,
+                false,
+            );
+            create.enabled = !preparing;
+            rows.push(create);
+            let mut delete = action("proxy-delete", t("studio.deleteProxy"), Glyph::Trash, false);
+            delete.enabled = ready && !preparing;
+            rows.push(delete);
+            rows.push(check(
+                "proxy-use",
+                t("studio.useProxy"),
+                "",
+                !self.proxy_disabled(id),
+            ));
+            rows.push(rule());
+        }
+        rows.push(check(
+            "template-slot",
+            t("studio.templateSlot"),
+            "",
+            item.placeholder,
+        ));
+        rows.push(rule());
         rows.push(action("remove", t("common.remove"), Glyph::Trash, true));
         rows
     }
@@ -2622,6 +2859,42 @@ impl Studio {
             }
             "range-full" => {
                 self.apply(range(Some(model::ColorRange::Full)));
+            }
+            "template-slot" => {
+                let on = doc_view::media(self.doc(), media).is_some_and(|item| item.placeholder);
+                self.apply(Command::SetMediaPlaceholder {
+                    media,
+                    placeholder: !on,
+                });
+            }
+            "proxy-create" => {
+                let ready = doc_view::media(self.doc(), media).is_some_and(|item| {
+                    concat_host::scheduler()
+                        .pool()
+                        .proxy_of(std::path::Path::new(&item.path))
+                        .is_some()
+                        || self.session.as_ref().is_some_and(|session| {
+                            concat_host::proxy::existing(
+                                std::path::Path::new(session.path()),
+                                &item.path,
+                                item.range.as_ref().and_then(concat_export::engine_range),
+                                self.prefs.proxy_resolution(),
+                            )
+                            .is_some()
+                        })
+                });
+                if self.create_proxy(id, ready) {
+                    self.notify(&t("studio.proxyCreating"), false);
+                }
+            }
+            "proxy-delete" => {
+                if self.delete_proxy(id) {
+                    self.notify(&t("studio.proxyDeleted"), false);
+                }
+            }
+            "proxy-use" => {
+                let on = self.proxy_disabled(id);
+                self.set_proxy_use(id, on);
             }
             _ => {}
         }
@@ -2721,6 +2994,27 @@ impl Studio {
                     true,
                 ),
                 row("speech", t("studio.textToSpeech"), Glyph::Volume, "", true),
+                row(
+                    "snapshot-version",
+                    t("studio.snapshotVersion"),
+                    Glyph::None,
+                    "",
+                    true,
+                ),
+                row(
+                    "project-history",
+                    t("studio.projectHistory"),
+                    Glyph::None,
+                    "",
+                    true,
+                ),
+                row(
+                    "backup-project",
+                    t("studio.backupProject"),
+                    Glyph::Export,
+                    "",
+                    true,
+                ),
                 row(
                     "clear-cache",
                     t("studio.clearProjectCache"),

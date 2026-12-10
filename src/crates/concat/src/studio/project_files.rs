@@ -159,6 +159,7 @@ impl Studio {
                             &item.path,
                             item.range.as_ref().and_then(concat_export::engine_range),
                             matches!(item.color, model::ColorSpace::Hlg | model::ColorSpace::Pq),
+                            self.prefs.proxy_resolution(),
                         )
                     })
                     .collect();
@@ -169,6 +170,7 @@ impl Studio {
                         project_dir.display()
                     );
                 }
+                concat_host::project_history::mark_running(&self.host.dirs.config, &info.path);
                 self.session = Some(session);
                 self.refresh_document();
                 // The relink dialog belongs to the project that opened it;
@@ -180,6 +182,7 @@ impl Studio {
                 self.art_failed.clear();
                 self.art_stamp = None;
                 self.proxied.clear();
+                self.proxy_disabled.clear();
                 self.echo = None;
                 self.dirty = false;
                 self.project_name = info.name.clone();
@@ -438,6 +441,7 @@ impl Studio {
             self.host.open_projects.release(session.path());
         }
         self.session = None;
+        concat_host::project_history::mark_running(&self.host.dirs.config, "");
         self.refresh_document();
         // Whatever a worker still brings back for this project is dropped
         // at delivery; the sheets that were waiting on one stop waiting.
@@ -446,6 +450,7 @@ impl Studio {
         self.art_failed.clear();
         self.art_stamp = None;
         self.proxied.clear();
+        self.proxy_disabled.clear();
         self.captions.running = false;
         self.captions.pace = Default::default();
         self.speech.running = false;
@@ -710,6 +715,156 @@ pub(super) fn unread_count(notes: &[concat_doc::file::Note]) -> String {
         0 => String::new(),
         1 => t("configPane.notShownPartOne"),
         n => tf("configPane.notShownPartsMany", &[&n.to_string()]),
+    }
+}
+
+/// A version as the history sheet lists it: how long ago, and why it
+/// was taken. Relative, because "3 hours ago" is the question a
+/// restore answers; the exact instant is in the file name.
+pub(super) fn version_label(version: &concat_host::project_history::Version) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0);
+    let ago = now.saturating_sub(version.taken_at) / 1000;
+    let when = match ago {
+        0..=59 => t("studio.versionJustNow"),
+        60..=3599 => tf("studio.versionMinutesAgo", &[&(ago / 60)]),
+        3600..=86_399 => tf("studio.versionHoursAgo", &[&(ago / 3600)]),
+        _ => tf("studio.versionDaysAgo", &[&(ago / 86_400)]),
+    };
+    format!("{when} · {}", version.label)
+}
+
+impl Studio {
+    /// File > Save version snapshot: the manifest as it stands, kept
+    /// in history under a manual label.
+    pub fn snapshot_version(&mut self) {
+        self.save(false);
+        let Some(path) = self.session.as_ref().map(|s| s.path().to_owned()) else {
+            return;
+        };
+        // The save writes on its lane; snapshot after a beat via the
+        // autosave timer would race it, so write synchronously here:
+        // flush and prepare a save of our own, as a close does.
+        self.flush_commit();
+        if let Some(session) = self.session.as_mut() {
+            let pending = session.prepare_save(None);
+            if let Err(error) = concat_host::session::write_save(&pending) {
+                self.notify(&tf("studio.couldNotSave", &[&error]), true);
+                return;
+            }
+        }
+        match concat_host::project_history::snapshot(std::path::Path::new(&path), "manual") {
+            Ok(Some(_)) => {
+                self.last_version = Some(std::time::Instant::now());
+                self.notify(&t("studio.versionSaved"), false);
+            }
+            Ok(None) => self.notify(&t("studio.versionUnchanged"), false),
+            Err(error) => self.notify(&error, true),
+        }
+    }
+
+    /// File > Project history: the kept versions, to restore one.
+    pub fn offer_history(&mut self) {
+        let Some(path) = self.session.as_ref().map(|s| s.path().to_owned()) else {
+            return;
+        };
+        let versions = concat_host::project_history::versions(std::path::Path::new(&path));
+        if versions.is_empty() {
+            self.notify(&t("studio.noVersionsYet"), false);
+            return;
+        }
+        self.confirm = Some(Confirm::RestoreVersion {
+            versions,
+            choice: 0,
+        });
+    }
+
+    /// Puts a kept version back and reopens the project on it. The
+    /// current state is saved and snapshotted first (the restore
+    /// itself keeps a pre-restore copy), so this is undoable.
+    pub fn restore_version(&mut self, version: concat_host::project_history::Version) {
+        let Some(path) = self.session.as_ref().map(|s| s.path().to_owned()) else {
+            return;
+        };
+        if let Err(error) = self.save_and_release() {
+            self.notify(&tf("studio.couldNotSave", &[&error]), true);
+            return;
+        }
+        let restored = concat_host::project_history::restore(std::path::Path::new(&path), &version);
+        match self.open_project_at(&path) {
+            Ok(()) => match restored {
+                Ok(()) => self.notify(&t("studio.versionRestored"), false),
+                Err(error) => self.notify(&error, true),
+            },
+            Err(error) => self.notify(&error, true),
+        }
+    }
+
+    /// The crash-recovery offer accepted: reopen the project from its
+    /// autosaved manifest, restoring the newest kept version first
+    /// only when the manifest itself will not read.
+    pub fn recover_project(&mut self, path: &str) {
+        let root = std::path::Path::new(path);
+        let _ = concat_host::project_history::snapshot(root, "crash-recovery");
+        if concat_host::projects::open(path).is_err()
+            && let Some(newest) = concat_host::project_history::versions(root)
+                .into_iter()
+                .next()
+        {
+            let _ = concat_host::project_history::restore(root, &newest);
+        }
+        if let Err(error) = self.open_project_at(path) {
+            self.notify(&error, true);
+        }
+    }
+
+    /// File > Back up project (zip): the project folder plus the
+    /// media it points at outside it, in one self-contained zip.
+    pub fn backup_project(&mut self) {
+        let Some(path) = self.session.as_ref().map(|s| s.path().to_owned()) else {
+            return;
+        };
+        self.flush_commit();
+        if let Some(session) = self.session.as_mut() {
+            let pending = session.prepare_save(None);
+            if let Err(error) = concat_host::session::write_save(&pending) {
+                self.notify(&tf("studio.couldNotSave", &[&error]), true);
+                return;
+            }
+        }
+        let external: Vec<std::path::PathBuf> = doc_view::bin(self.committed())
+            .map(|(_, item)| item.path.clone())
+            .filter(|path| !path.is_empty())
+            .map(std::path::PathBuf::from)
+            .collect();
+        let root = std::path::PathBuf::from(&path);
+        let name = format!("{}-backup.zip", projects::folder_name(&self.project_name));
+        let Some(destination) = platform::save_file(
+            &t("studio.backupProject"),
+            root.parent().unwrap_or(&root),
+            &name,
+            ("Zip", &["zip"]),
+        ) else {
+            return;
+        };
+        spawn(
+            move || concat_host::project_history::backup_zip(&root, &external, &destination),
+            |studio, _, _, result| match result {
+                Ok(report) => {
+                    let mut message = tf(
+                        "studio.backupDone",
+                        &[&report.files, &(report.bytes / (1024 * 1024))],
+                    );
+                    if !report.missing.is_empty() {
+                        message.push_str(&tf("studio.backupMissing", &[&report.missing.len()]));
+                    }
+                    studio.notify(&message, !report.missing.is_empty());
+                }
+                Err(error) => studio.notify(&error, true),
+            },
+        );
     }
 }
 
