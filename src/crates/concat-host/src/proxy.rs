@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! Proxies: a smaller copy of every video, written once into the project's
+//! Proxies: a smaller copy of a video, written once into the project's
 //! cache, with every frame a keyframe, that scrubbing, playback and the
-//! filmstrips read instead of the original.
+//! filmstrips read instead of the original. How small is the person's
+//! choice ([`ProxyResolution`]: a 1080, 720 or 480 short side, never
+//! upscaled), and whether one is made at all on import is theirs too;
+//! the window asks, or remembers Always or Never.
 //!
 //! Two costs, one copy. A 4K file decodes at a few frames a second on a
 //! laptop without hardware decode; its quarter-size copy at dozens. And a
@@ -32,16 +35,58 @@ use concat_core::frame::Signal;
 use concat_media::decode::{DecodeOptions, Decoder, FrameSource};
 use concat_media::{ColorRange, EncodeOptions, Encoder, FrameSink, Priority, RateMode, VideoCodec};
 
-/// The proxy's long side is the original's divided by this, and never
-/// shorter than [`SHORTEST_LONG_SIDE`].
-const DIVISOR: u32 = 4;
-const SHORTEST_LONG_SIDE: u32 = 960;
+/// The short side a proxy is written at, as Settings and the import
+/// question offer it: "720p" is a 720-pixel short side whatever way up
+/// the file is, so a portrait phone clip gets 720x1280 and a landscape
+/// one 1280x720. Never an upscale: a file whose short side is already
+/// at or under the choice keeps its own size (its copy still earns its
+/// keep, every frame a keyframe), and 480 is the smallest on offer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyResolution {
+    P1080,
+    #[default]
+    P720,
+    P480,
+}
+
+impl ProxyResolution {
+    /// Every choice, in the order the pickers list them.
+    pub const ALL: [ProxyResolution; 3] = [
+        ProxyResolution::P1080,
+        ProxyResolution::P720,
+        ProxyResolution::P480,
+    ];
+
+    /// The short side this choice writes, in pixels.
+    pub fn short_side(self) -> u32 {
+        match self {
+            ProxyResolution::P1080 => 1080,
+            ProxyResolution::P720 => 720,
+            ProxyResolution::P480 => 480,
+        }
+    }
+
+    /// Where this choice sits in [`ProxyResolution::ALL`]: the row a
+    /// picker shows it on.
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|choice| *choice == self)
+            .unwrap_or(1)
+    }
+
+    /// The choice on a picker's row `index`; `None` for a row there is not.
+    pub fn at(index: usize) -> Option<ProxyResolution> {
+        Self::ALL.get(index).copied()
+    }
+}
 
 /// What a proxy is written as, in its name: a copy written to another
 /// recipe is another copy. Bumped when the recipe changes, so the copies
 /// an earlier build wrote - a keyframe every two seconds, before this -
 /// are written again and the old ones swept.
-const RECIPE: &str = "intra-1";
+const RECIPE: &str = "intra-2";
 
 /// Whether a `width` by `height` file is worth a proxy: every video with
 /// a picture. The seek a proxy saves costs as much on an HD file as on a
@@ -50,34 +95,46 @@ pub fn wanted(width: u32, height: u32) -> bool {
     width > 0 && height > 0
 }
 
-/// The proxy's size for a `width` by `height` original: the long side a
-/// quarter of the original's, not under [`SHORTEST_LONG_SIDE`] and never
-/// over the original, the aspect kept, both sides even.
-pub fn size_for(width: u32, height: u32) -> (u32, u32) {
+/// Whether a `width` by `height` file is larger than 1080p, the import
+/// question's "only larger than 1080p" line: its short side past 1080,
+/// so 1920x1080 itself is not larger and 3840x2160 and 2160x3840 are.
+pub fn larger_than_1080p(width: u32, height: u32) -> bool {
+    width.min(height) > 1080
+}
+
+/// The proxy's size for a `width` by `height` original at `resolution`:
+/// the short side brought down to the choice's, the aspect kept, both
+/// sides even, and never upscaled - a file already at or under the
+/// choice keeps its size, rounded even.
+pub fn size_for(width: u32, height: u32, resolution: ProxyResolution) -> (u32, u32) {
     let (width, height) = (width.max(2), height.max(2));
-    let long = width.max(height);
-    let target = (long / DIVISOR).max(SHORTEST_LONG_SIDE).min(long);
-    let scale = f64::from(target) / f64::from(long);
+    let short = width.min(height);
+    let target = resolution.short_side().min(short);
+    let scale = f64::from(target) / f64::from(short);
     let side = |px: u32| (((f64::from(px) * scale).round() as u32) & !1).max(2);
     (side(width), side(height))
 }
 
 /// Where the proxy of `media` lives under `project`: named by the file's
-/// path, size and modification time, and by the range it is read as,
-/// since the copy is written from the corrected picture and a correction
-/// changed is a different copy - and by whether the file is HDR, whose
-/// proxy keeps its signal, so the tone-mapped copies earlier builds wrote
-/// of one are written again. None for a file that cannot be stat'ed,
-/// which cannot be read either.
+/// path, size and modification time, by the range it is read as, since
+/// the copy is written from the corrected picture and a correction
+/// changed is a different copy, by whether the file is HDR, whose proxy
+/// keeps its signal, so the tone-mapped copies earlier builds wrote of
+/// one are written again - and by the resolution it is written at, so
+/// changing that choice in Settings is a different copy, written again
+/// while the old one waits for the sweep. None for a file that cannot
+/// be stat'ed, which cannot be read either.
 pub fn path_for(
     project: &Path,
     media: &str,
     range: Option<ColorRange>,
     hdr: bool,
+    resolution: ProxyResolution,
 ) -> Option<PathBuf> {
     let meta = std::fs::metadata(media).ok()?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     RECIPE.hash(&mut hasher);
+    resolution.short_side().hash(&mut hasher);
     media.hash(&mut hasher);
     meta.len().hash(&mut hasher);
     if let Some(range) = range {
@@ -99,14 +156,80 @@ pub fn path_for(
     )
 }
 
-/// The proxy of `media` under `project`, read as `range`, when it has
-/// been written - an HDR one or an SDR one, whichever there is: a
-/// filmstrip reads either.
-pub fn existing(project: &Path, media: &str, range: Option<ColorRange>) -> Option<PathBuf> {
+/// The proxy of `media` under `project`, read as `range` and written
+/// at `resolution`, when it has been written - an HDR one or an SDR
+/// one, whichever there is: a filmstrip reads either.
+pub fn existing(
+    project: &Path,
+    media: &str,
+    range: Option<ColorRange>,
+    resolution: ProxyResolution,
+) -> Option<PathBuf> {
     [true, false]
         .into_iter()
-        .filter_map(|hdr| path_for(project, media, range, hdr))
+        .filter_map(|hdr| path_for(project, media, range, hdr, resolution))
         .find(|path| path.is_file())
+}
+
+/// Adopts the proxy of `media` into the reader pool when one written
+/// at `resolution` is already there, and writes nothing: the Ask and
+/// Never import modes still play from a copy that exists, they just do
+/// not make a new one. Returns whether there was one to adopt. With
+/// none there, any copy adopted at another resolution is forgotten,
+/// so a stale size is never read as the chosen one.
+pub fn adopt_existing(
+    project: &Path,
+    media: &str,
+    range: Option<ColorRange>,
+    hdr: bool,
+    resolution: ProxyResolution,
+) -> bool {
+    let pool = crate::scheduler().pool();
+    match path_for(project, media, range, hdr, resolution).filter(|path| path.is_file()) {
+        Some(target) => {
+            if pool.proxy_of(Path::new(media)).as_deref() != Some(target.as_path()) {
+                pool.adopt_proxy(Path::new(media), target);
+            }
+            true
+        }
+        None => {
+            pool.remove_proxy(Path::new(media));
+            false
+        }
+    }
+}
+
+/// Stops reading `media`'s proxy without touching the copy on disk:
+/// the per-file "Use proxy" switch off.
+pub fn stop_using(media: &str) {
+    crate::scheduler().pool().remove_proxy(Path::new(media));
+}
+
+/// Deletes the proxy of `media` written at `resolution` - both the HDR
+/// and SDR names, so no copy of the chosen size is left behind - and
+/// stops reading it. Returns whether a file went. One being written
+/// is left alone and says so by returning false with [`progress`]
+/// still up; the caller greys the row out meanwhile.
+pub fn delete(
+    project: &Path,
+    media: &str,
+    range: Option<ColorRange>,
+    resolution: ProxyResolution,
+) -> bool {
+    stop_using(media);
+    let mut removed = false;
+    for hdr in [true, false] {
+        if let Some(target) = path_for(project, media, range, hdr, resolution)
+            && !writing()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains(&target)
+            && std::fs::remove_file(&target).is_ok()
+        {
+            removed = true;
+        }
+    }
+    removed
 }
 
 /// Sees to it that `media` - `width` by `height`, read as `range` - has
@@ -121,11 +244,12 @@ pub fn ensure(
     height: u32,
     range: Option<ColorRange>,
     hdr: bool,
+    resolution: ProxyResolution,
 ) -> bool {
     if !wanted(width, height) {
         return false;
     }
-    let Some(target) = path_for(project, media, range, hdr) else {
+    let Some(target) = path_for(project, media, range, hdr, resolution) else {
         return false;
     };
     let pool = crate::scheduler().pool();
@@ -145,7 +269,7 @@ pub fn ensure(
         }
     }
     let source = media.to_owned();
-    let size = size_for(width, height);
+    let size = size_for(width, height, resolution);
     set_progress(&source, Some(0.0));
     crate::scheduler().submit(Priority::Proxy, move || {
         let written = write(&source, &target, size, range);
@@ -396,10 +520,11 @@ mod tests {
         }
         let source = media.to_string_lossy().into_owned();
         let project = dir.join("project");
-        let target = path_for(&project, &source, None, true).expect("a path");
+        let target =
+            path_for(&project, &source, None, true, ProxyResolution::P720).expect("a path");
         assert_ne!(
             Some(&target),
-            path_for(&project, &source, None, false).as_ref()
+            path_for(&project, &source, None, false, ProxyResolution::P720).as_ref()
         );
         write(&source, &target, (320, 180), None).expect("writes the proxy");
         let info = concat_media::probe(&target).expect("probes");
@@ -415,7 +540,10 @@ mod tests {
             got.abs_diff(value) < 1_000,
             "the HLG grey {value} came back {got}"
         );
-        assert_eq!(existing(&project, &source, None), Some(target));
+        assert_eq!(
+            existing(&project, &source, None, ProxyResolution::P720),
+            Some(target)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -461,7 +589,13 @@ mod tests {
         }
         let source = media.to_string_lossy().into_owned();
         let target = dir.join("proxy.mp4");
-        write(&source, &target, size_for(320, 576), None).expect("writes the proxy");
+        write(
+            &source,
+            &target,
+            size_for(320, 576, ProxyResolution::P480),
+            None,
+        )
+        .expect("writes the proxy");
         let info = concat_media::probe(&target).expect("probes");
         let video = info.video.expect("has pictures");
         assert_eq!(
@@ -473,21 +607,45 @@ mod tests {
     }
 
     #[test]
-    fn a_proxy_is_a_quarter_of_the_long_side_but_never_tiny_or_larger() {
-        assert_eq!(size_for(3840, 2160), (960, 540));
-        assert_eq!(size_for(7680, 4320), (1920, 1080));
-        // A tall file keeps its way up.
-        assert_eq!(size_for(2160, 3840), (540, 960));
-        // A file too small for a quarter gets the floor, never upscaled.
-        assert_eq!(size_for(2560, 1440), (960, 540));
-        assert_eq!(size_for(640, 480), (640, 480));
+    fn a_proxy_takes_the_chosen_short_side_and_never_upscales() {
+        use ProxyResolution::{P480, P720, P1080};
+        // Landscape: the short side is the height, whichever is chosen.
+        assert_eq!(size_for(3840, 2160, P1080), (1920, 1080));
+        assert_eq!(size_for(3840, 2160, P720), (1280, 720));
+        assert_eq!(size_for(3840, 2160, P480), (852, 480));
+        assert_eq!(size_for(7680, 4320, P1080), (1920, 1080));
+        // A tall file keeps its way up: the short side is the width.
+        assert_eq!(size_for(2160, 3840, P720), (720, 1280));
+        assert_eq!(size_for(2160, 3840, P480), (480, 852));
+        // Already at or under the choice: its own size, never upscaled -
+        // and 480 is the floor on offer, not a size forced on smaller files.
+        assert_eq!(size_for(1920, 1080, P1080), (1920, 1080));
+        assert_eq!(size_for(1280, 720, P1080), (1280, 720));
+        assert_eq!(size_for(640, 480, P720), (640, 480));
+        assert_eq!(size_for(640, 360, P480), (640, 360));
         // Odd sizes come out even, and nothing is ever under two.
-        let (w, h) = size_for(3841, 2161);
+        let (w, h) = size_for(3841, 2161, P720);
         assert!(w % 2 == 0 && h % 2 == 0);
-        assert_eq!(size_for(1, 1), (2, 2));
+        assert_eq!(size_for(1, 1, P480), (2, 2));
+        // The pickers' rows round-trip.
+        for choice in ProxyResolution::ALL {
+            assert_eq!(ProxyResolution::at(choice.index()), Some(choice));
+        }
+        assert_eq!(ProxyResolution::at(3), None);
+        assert_eq!(ProxyResolution::default(), P720);
     }
 
-    /// A proxy written from a file larger than HD is a quarter of it, is
+    #[test]
+    fn larger_than_1080p_is_a_short_side_past_1080() {
+        assert!(!larger_than_1080p(1920, 1080));
+        assert!(!larger_than_1080p(1080, 1920));
+        assert!(!larger_than_1080p(1280, 720));
+        assert!(larger_than_1080p(3840, 2160));
+        assert!(larger_than_1080p(2160, 3840));
+        assert!(larger_than_1080p(2560, 1440));
+    }
+
+    /// A proxy written at 720p from a 1440p file is 1280x720, is
     /// adopted by the pool, and serves a moving request while the paused
     /// one still reads the original.
     #[test]
@@ -520,21 +678,38 @@ mod tests {
         let project = dir.join("project");
         let source = media.to_string_lossy().into_owned();
         assert!(
-            ensure(&project, &source, 2560, 1440, None, false),
+            ensure(
+                &project,
+                &source,
+                2560,
+                1440,
+                None,
+                false,
+                ProxyResolution::P720
+            ),
             "worth a proxy"
         );
         crate::scheduler().drain();
-        let proxy = existing(&project, &source, None).expect("the proxy was written");
+        let proxy = existing(&project, &source, None, ProxyResolution::P720)
+            .expect("the proxy was written");
         let info = concat_media::probe(&proxy).expect("probes");
         let video = info.video.expect("has pictures");
-        assert_eq!((video.width, video.height), (960, 540));
+        assert_eq!((video.width, video.height), (1280, 720));
         let pool = crate::scheduler().pool();
         assert_eq!(
             pool.proxy_of(Path::new(&source)).as_deref(),
             Some(proxy.as_path())
         );
         // Second time round: nothing to write, still adopted.
-        assert!(ensure(&project, &source, 2560, 1440, None, false));
+        assert!(ensure(
+            &project,
+            &source,
+            2560,
+            1440,
+            None,
+            false,
+            ProxyResolution::P720
+        ));
         let time = FrameRate::THIRTY.time_of_frame(2);
         let moving = pool
             .frame(&concat_media::FrameRequest::new(&source, time, 480, 270).from_proxy(true))
@@ -554,9 +729,24 @@ mod tests {
         let media = dir.join("clip.mp4");
         std::fs::write(&media, b"one").expect("writes");
         let project = dir.join("project");
-        let first = path_for(&project, &media.to_string_lossy(), None, false).expect("a path");
+        let first = path_for(
+            &project,
+            &media.to_string_lossy(),
+            None,
+            false,
+            ProxyResolution::P720,
+        )
+        .expect("a path");
         assert!(first.starts_with(project.join("cache").join("proxy")));
-        assert!(existing(&project, &media.to_string_lossy(), None).is_none());
+        assert!(
+            existing(
+                &project,
+                &media.to_string_lossy(),
+                None,
+                ProxyResolution::P720
+            )
+            .is_none()
+        );
         // Read as another range, the file is another proxy too: the copy
         // holds the corrected picture.
         let full = path_for(
@@ -564,18 +754,38 @@ mod tests {
             &media.to_string_lossy(),
             Some(ColorRange::Full),
             false,
+            ProxyResolution::P720,
         )
         .expect("a path");
         assert_ne!(first, full, "a file read as full range is another proxy");
+        // Written at another resolution, it is another proxy too: changing
+        // the choice regenerates rather than reading the old size.
+        let smaller = path_for(
+            &project,
+            &media.to_string_lossy(),
+            None,
+            false,
+            ProxyResolution::P480,
+        )
+        .expect("a path");
+        assert_ne!(first, smaller, "another resolution is another proxy");
         std::fs::write(&media, b"one more byte").expect("writes");
-        let second = path_for(&project, &media.to_string_lossy(), None, false).expect("a path");
+        let second = path_for(
+            &project,
+            &media.to_string_lossy(),
+            None,
+            false,
+            ProxyResolution::P720,
+        )
+        .expect("a path");
         assert_ne!(first, second, "a changed file is another proxy");
         assert!(
             path_for(
                 &project,
                 &dir.join("missing.mp4").to_string_lossy(),
                 None,
-                false
+                false,
+                ProxyResolution::P720
             )
             .is_none()
         );

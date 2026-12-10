@@ -403,7 +403,7 @@ impl Monitor {
         let moments = concat_export::preview_moments(
             &plan,
             spec.time,
-            frames.min(concat_media::prefetch::AHEAD),
+            frames.min(concat_media::prefetch::ahead()),
             spec.proxy,
         );
         let fps = (f64::from(settings.rate.num()) / f64::from(settings.rate.den().max(1))).max(1.0);

@@ -12,10 +12,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use concat_core::Halt;
-use concat_export::{ExportClip, ExportRequest, Reporter, render_on};
+use concat_export::{ExportChapter, ExportClip, ExportRequest, Reporter, render_on};
 pub use concat_media::{ColorRange, RateMode, VideoCodec};
 pub use concat_render::WgpuCompositor;
 
+use crate::creator_tools::{self, ExportRange};
 use crate::jobs::{Job, SingleFlight};
 use crate::session::Session;
 
@@ -95,6 +96,22 @@ pub fn request_for(
         None => Vec::new(),
     };
     clips.extend(titles);
+    let timeline_end = clips
+        .iter()
+        .map(|clip| clip.start + clip.duration)
+        .fold(0.0_f64, f64::max);
+    let chapters = showing
+        .and_then(|sequence| project.sequences.get(sequence))
+        .map(|sequence| {
+            let markers: Vec<(f64, &str)> = sequence
+                .markers
+                .iter()
+                .filter_map(|entry| entry.known())
+                .map(|marker| (marker.at.display_seconds(), marker.name.as_str()))
+                .collect();
+            chapters_of(&markers, timeline_end)
+        })
+        .unwrap_or_default();
     let resume = resume_for(project, &clips);
     let canvas = frame.canvas;
     ExportRequest {
@@ -115,8 +132,38 @@ pub fn request_for(
         effect_time_offset: 0.0,
         canvas: [canvas.r, canvas.g, canvas.b, canvas.a],
         clips,
+        chapters,
         resume,
     }
+}
+
+/// Timeline markers as export chapters: sorted, each ending where the
+/// next begins (the last at the timeline's end), blank names numbered.
+/// Markers past the end, and duplicates at one instant, are dropped - a
+/// chapter of no length is not one a player can show.
+pub fn chapters_of(markers: &[(f64, &str)], timeline_end: f64) -> Vec<ExportChapter> {
+    let mut sorted: Vec<(f64, &str)> = markers
+        .iter()
+        .copied()
+        .filter(|(at, _)| at.is_finite() && *at >= 0.0 && *at < timeline_end)
+        .collect();
+    sorted.sort_by(|left, right| left.0.total_cmp(&right.0));
+    sorted.dedup_by(|later, earlier| (later.0 - earlier.0).abs() < 0.001);
+    sorted
+        .iter()
+        .enumerate()
+        .map(|(index, (at, name))| ExportChapter {
+            start: *at,
+            end: sorted
+                .get(index + 1)
+                .map_or(timeline_end, |(next, _)| *next),
+            title: if name.trim().is_empty() {
+                format!("Chapter {}", index + 1)
+            } else {
+                name.trim().to_owned()
+            },
+        })
+        .collect()
 }
 
 /// What the edit is, so an export of it that stops is taken up where it
@@ -142,6 +189,73 @@ fn resume_for(
         key: concat_export::parts::digest(&text),
         ..Default::default()
     })
+}
+
+/// Restricts a flattened request to `range`: clips outside it go, clips
+/// crossing its edges are trimmed (source, fades and animation keys
+/// shifted with them), everything moves so the range starts at zero,
+/// and chapters follow. Speed-curved clips keep their curve shape over
+/// the trimmed span, which is exact only for a whole-clip range.
+pub fn apply_range(request: &mut ExportRequest, range: ExportRange) {
+    request.clips.retain_mut(|clip| {
+        let Some((start, duration, trim)) = range.clip_overlap(clip.start, clip.duration) else {
+            return false;
+        };
+        let old_duration = clip.duration;
+        clip.source_start += trim * clip.speed.max(0.0);
+        clip.start = start;
+        clip.duration = duration;
+        clip.fade_in = (clip.fade_in - trim).max(0.0).min(duration);
+        clip.fade_out = (clip.fade_out - (old_duration - trim - duration))
+            .max(0.0)
+            .min(duration);
+        if old_duration > 0.0 {
+            for key in &mut clip.animation {
+                key.at = ((key.at * old_duration - trim) / duration).clamp(0.0, 1.0);
+            }
+        }
+        true
+    });
+    request.chapters.retain_mut(|chapter| {
+        chapter.start -= range.start;
+        chapter.end = (chapter.end - range.start).min(range.len());
+        chapter.end > chapter.start.max(0.0) && chapter.end > 0.0
+    });
+    for chapter in &mut request.chapters {
+        chapter.start = chapter.start.max(0.0);
+    }
+}
+
+/// Converts a rendered video file to a looping animated GIF at `fps`
+/// (frames capped, so a long timeline cannot make an unbounded file),
+/// written to `output`. The video is read back through the normal
+/// decoder; the GIF itself is [`creator_tools::write_gif`].
+pub fn gif_from_video(video: &str, output: &str, fps: u32) -> Result<String, Halt> {
+    use concat_media::{DecodeOptions, Decoder, FrameSource};
+    let mut decoder =
+        Decoder::open(video, &DecodeOptions::default()).map_err(|e| Halt::Failed(e.to_string()))?;
+    let mut frames: Vec<(u32, u32, Vec<u8>)> = Vec::new();
+    while frames.len() < 600 {
+        match decoder.next_frame() {
+            Ok(Some(frame)) => {
+                frames.push((frame.width(), frame.height(), frame.pixels().to_vec()))
+            }
+            Ok(None) => break,
+            Err(e) => return Err(Halt::Failed(e.to_string())),
+        }
+    }
+    if frames.is_empty() {
+        return Err(Halt::Failed("no frames to write as a GIF".into()));
+    }
+    let borrowed: Vec<(u32, u32, &[u8])> = frames
+        .iter()
+        .map(|(w, h, px)| (*w, *h, px.as_slice()))
+        .collect();
+    let delay = (100 / fps.max(1)).max(2) as u16;
+    let gif = creator_tools::write_gif(&borrowed, delay)
+        .ok_or_else(|| Halt::Failed("the GIF could not be written".into()))?;
+    std::fs::write(output, gif).map_err(|e| Halt::Failed(e.to_string()))?;
+    Ok(output.to_owned())
 }
 
 /// Renders `request` and returns the path written, reporting through
@@ -247,5 +361,30 @@ impl Exporter {
     /// Whether an export is running.
     pub fn is_busy(&self) -> bool {
         self.slot.is_busy()
+    }
+}
+
+#[cfg(test)]
+mod chapter_tests {
+    use super::chapters_of;
+
+    #[test]
+    fn markers_become_sorted_numbered_chapters() {
+        let chapters = chapters_of(
+            &[
+                (10.0, "Outro"),
+                (0.0, " Intro "),
+                (5.0, ""),
+                (99.0, "Past"),
+                (5.0, "Dupe"),
+            ],
+            20.0,
+        );
+        assert_eq!(chapters.len(), 3);
+        assert_eq!(chapters[0].title, "Intro");
+        assert_eq!((chapters[0].start, chapters[0].end), (0.0, 5.0));
+        assert_eq!(chapters[1].title, "Chapter 2");
+        assert_eq!((chapters[2].start, chapters[2].end), (10.0, 20.0));
+        assert!(chapters_of(&[], 20.0).is_empty());
     }
 }

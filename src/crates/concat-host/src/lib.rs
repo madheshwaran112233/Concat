@@ -19,14 +19,17 @@
 //! Nothing here knows about a window. Long work reports through callbacks
 //! and cancels through flags, and the caller decides which thread it runs on.
 
+pub mod audio_tools;
 pub mod awake;
 pub mod brush;
 pub mod capcut;
 pub mod caption_styles;
 pub mod captions;
 pub mod cards;
+pub mod colour_ai;
 pub mod consolidate;
 pub mod crash;
+pub mod creator_tools;
 pub mod cutout;
 pub mod dirs;
 #[cfg(test)]
@@ -41,20 +44,25 @@ pub mod machine;
 pub mod media;
 pub mod memory;
 pub mod models;
+pub mod multicam;
 pub mod net;
+pub mod performance;
 pub mod playback;
 pub mod preview;
+pub mod project_history;
 #[cfg(test)]
 mod project_save_tests;
 pub mod projects;
 pub mod proxy;
 pub mod record;
+pub mod render_cache;
 pub mod reverse;
 mod route;
 pub mod session;
 pub mod sounds;
 pub mod srt;
 pub mod stabilize;
+pub mod synth;
 pub mod templates;
 #[cfg(test)]
 mod test_doc;

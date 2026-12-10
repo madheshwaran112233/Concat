@@ -131,6 +131,11 @@ impl AppDirs {
         self.config.join("caption-styles")
     }
 
+    /// The user's sticker/GIF library folder.
+    pub fn stickers(&self) -> PathBuf {
+        self.config.join("stickers")
+    }
+
     /// Where what the user made and cannot download again is kept - the
     /// Audio page's own sounds, the voices they cloned: in `data`.
     pub fn library(&self) -> PathBuf {

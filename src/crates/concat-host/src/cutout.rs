@@ -381,6 +381,73 @@ impl Cutouts {
         progress(Progress::Analysing(1.0));
         Ok(done)
     }
+    /// Where the person is, sampled over one stretch of source, for
+    /// auto-reframe. The compiled-in selfie model only - never a
+    /// download - so reframing works offline and says so by construction.
+    /// Samples are source seconds with the subject's centre as picture
+    /// fractions, `None` where nobody was found; the caller answers a
+    /// run of `None` with the centre rather than a guess.
+    pub fn reframe_samples(
+        &self,
+        media_path: &str,
+        media_size: (u32, u32),
+        still: bool,
+        start: f64,
+        duration: f64,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<Vec<concat_vision::reframe::Sample>, Halt> {
+        let job = self.gate.begin("auto reframe")?;
+        let segmenter = self.selfie()?;
+        let (w, h) = segmenter.input_size(media_size.0, media_size.1);
+        segmenter.begin();
+        if still {
+            let options = DecodeOptions::default().scaled_to(w, h).limited_to(1);
+            let mut decoder =
+                Decoder::open(media_path, &options).map_err(|error| error.to_string())?;
+            let frame = decoder
+                .next_frame()
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("{media_path}: no picture to reframe"))?;
+            let mask = segmenter.mask(&frame)?;
+            progress(Progress::Analysing(1.0));
+            return Ok(vec![concat_vision::reframe::Sample {
+                at: start.max(0.0),
+                centre: concat_vision::reframe::centroid(&mask, 96).map(|(x, y, _)| (x, y)),
+            }]);
+        }
+        // Four samples a second: a person's centre does not move faster
+        // than the smoothing that follows can use, and a minute of
+        // footage stays 240 inferences.
+        const RATE: u32 = 4;
+        let count = ((duration.max(0.0) * f64::from(RATE)).ceil() as u64).clamp(1, 4 * 3600);
+        let options = DecodeOptions::default()
+            .starting_at(Rational::new(
+                (start.max(0.0) * 1000.0).round() as i64,
+                1000,
+            ))
+            .scaled_to(w, h)
+            .at_rate(FrameRate::new(Rational::new(i64::from(RATE), 1)))
+            .limited_to(count);
+        let mut decoder = Decoder::open(media_path, &options).map_err(|error| error.to_string())?;
+        let mut samples = Vec::new();
+        progress(Progress::Analysing(0.0));
+        while (samples.len() as u64) < count {
+            if job.cancelled() {
+                return Err(Halt::Cancelled);
+            }
+            let Some(frame) = decoder.next_frame().map_err(|error| error.to_string())? else {
+                break;
+            };
+            let mask = segmenter.mask(&frame)?;
+            samples.push(concat_vision::reframe::Sample {
+                at: start.max(0.0) + samples.len() as f64 / f64::from(RATE),
+                centre: concat_vision::reframe::centroid(&mask, 96).map(|(x, y, _)| (x, y)),
+            });
+            progress(Progress::Analysing(samples.len() as f32 / count as f32));
+        }
+        progress(Progress::Analysing(1.0));
+        Ok(samples)
+    }
 }
 
 /// Streams a model into `file`, by way of a `.part` beside it, reporting

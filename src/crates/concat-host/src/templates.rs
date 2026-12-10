@@ -418,7 +418,9 @@ fn copy_assets(from: &Path, to: &Path) -> Result<(), String> {
 /// Only ever a folder inside the templates directory that actually holds a
 /// manifest - this function deletes recursively, and a stray path here would
 /// be a catastrophe, so it is checked rather than trusted.
-pub fn delete(config: &Path, path: &str) -> Result<(), String> {
+/// A path checked as a bundle inside the library: the gate every
+/// destructive or renaming operation goes through.
+fn checked_bundle(config: &Path, path: &str) -> Result<PathBuf, String> {
     let target = PathBuf::from(path);
     let library = templates_dir(config);
     let (Ok(target), Ok(library)) = (target.canonicalize(), library.canonicalize()) else {
@@ -427,8 +429,50 @@ pub fn delete(config: &Path, path: &str) -> Result<(), String> {
     if !target.starts_with(&library) || target == library || !target.join(MANIFEST).is_file() {
         return Err(format!("{path} is not a template"));
     }
+    Ok(target)
+}
+
+/// Delete a template bundle from the library.
+pub fn delete(config: &Path, path: &str) -> Result<(), String> {
+    let target = checked_bundle(config, path)?;
     std::fs::remove_dir_all(&target)
         .map_err(|error| format!("could not delete {}: {error}", target.display()))
+}
+
+/// Renames one template: the manifest's name and, when the new name's
+/// folder is free, the bundle folder too, so the library on disk reads
+/// the way the gallery does. Refuses a blank name and a name another
+/// template already holds rather than overwriting it.
+pub fn rename(config: &Path, path: &str, new_name: &str) -> Result<TemplateInfo, String> {
+    let name = new_name.trim();
+    if name.is_empty() {
+        return Err("a template needs a name".to_owned());
+    }
+    let target = checked_bundle(config, path)?;
+    let library = templates_dir(config)
+        .canonicalize()
+        .map_err(|error| format!("the template library is gone: {error}"))?;
+    let wanted = library.join(projects::folder_name(name));
+    if wanted != target && wanted.join(MANIFEST).exists() {
+        return Err(format!("a template named {name:?} already exists"));
+    }
+    // Manifest first: if the folder move then fails, the gallery still
+    // shows the new name from the old folder.
+    let bytes = std::fs::read(target.join(MANIFEST))
+        .map_err(|error| format!("could not read the template: {error}"))?;
+    let mut manifest: Manifest = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("the template is unreadable: {error}"))?;
+    manifest.name = name.to_owned();
+    write_manifest(&target, &manifest)?;
+    let root = if wanted != target && !wanted.exists() {
+        match std::fs::rename(&target, &wanted) {
+            Ok(()) => wanted,
+            Err(_) => target,
+        }
+    } else {
+        target
+    };
+    read_info(&root)
 }
 
 /// The poster bytes for one bundle, or an error the caller treats as "no art".
@@ -562,5 +606,45 @@ mod tests {
         let clip: ItemId = opened.items.index().using_media(a).next().expect("a clip");
         let clip = opened.items.get(clip).expect("there");
         assert_eq!(clip.start, at(0.0));
+    }
+
+    #[test]
+    fn renaming_moves_the_bundle_and_refuses_collisions() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let config = scratch.path().join("config");
+        let project = scratch.path().join("project");
+        std::fs::create_dir_all(&project).expect("scratch dirs");
+        let (doc, _, _) = template_document();
+        let info = save(
+            &config,
+            &doc.0,
+            &hd(),
+            &project.to_string_lossy(),
+            "Old Name",
+        )
+        .expect("saves");
+        let other =
+            save(&config, &doc.0, &hd(), &project.to_string_lossy(), "Taken").expect("saves other");
+        assert!(rename(&config, &info.path, "  ").is_err(), "blank refused");
+        assert!(
+            rename(&config, &info.path, "Taken").is_err(),
+            "collision refused"
+        );
+        assert!(
+            rename(&config, &project.to_string_lossy(), "Nope").is_err(),
+            "outside refused"
+        );
+        let renamed = rename(&config, &info.path, "New Name").expect("renames");
+        assert_eq!(renamed.name, "New Name");
+        assert!(
+            renamed.path.ends_with("New Name"),
+            "folder follows: {}",
+            renamed.path
+        );
+        let names: Vec<String> = list(&config).into_iter().map(|t| t.name).collect();
+        assert_eq!(names, vec!["New Name".to_owned(), "Taken".to_owned()]);
+        delete(&config, &renamed.path).expect("deletes renamed");
+        delete(&config, &other.path).expect("deletes other");
+        assert!(list(&config).is_empty());
     }
 }

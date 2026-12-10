@@ -149,6 +149,7 @@ impl Consolidation {
             hdr,
             effect_time_offset: start,
             clips,
+            chapters: Vec::new(),
             resume: None,
         }
     }
