@@ -31,7 +31,7 @@ export component PanelHeader inherits Rectangle {
     HorizontalLayout {
         padding-left: Theme.pad;
         padding-right: Theme.pad;
-        spacing: 8px;
+        spacing: Theme.space-sm;
 
         Text {
             text: root.title;
@@ -102,7 +102,7 @@ export component SectionHeader inherits Rectangle {
     // header is one that opens.
     background: root.collapsible && head.has-hover ? Theme.field : Theme.raised;
 
-    animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    animate background { duration: Theme.motion-fast; easing: cubic-bezier(0.4, 0, 0.2, 1); }
 
     // Sits below the row so action buttons, added later in the tree, stay on
     // top of it; the title Text itself takes no pointer events.

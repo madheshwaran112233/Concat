@@ -164,6 +164,22 @@ export global Theme {
     out property <length> pad: 14px;      // panel horizontal padding
     out property <length> label-w: 62px;
 
+    // The spacing scale every panel row is laid out on, so a new row
+    // picks a step instead of inventing a number: xs inside a control,
+    // sm between controls, md between groups, lg a panel's air.
+    out property <length> space-xs: 4px;
+    out property <length> space-sm: 8px;
+    out property <length> space-md: 12px;
+    out property <length> space-lg: 16px;
+    out property <length> space-xl: 24px;
+
+    // Motion: one set of durations, so a hover, a menu and a sheet
+    // move at the same tempo everywhere. Fast is a state change under
+    // the pointer, base a surface arriving, slow a sheet settling.
+    out property <duration> motion-fast: 100ms;
+    out property <duration> motion-base: 160ms;
+    out property <duration> motion-slow: 280ms;
+
     // ── surfaces ─────────────────────────────────────────────────────────
     out property <color> panel: dark ? Dark.panel : Light.panel;
     out property <color> raised: dark ? Dark.raised : Light.raised;

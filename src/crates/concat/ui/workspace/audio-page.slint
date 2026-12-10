@@ -84,6 +84,9 @@ export global Sounds {
 
     /// The Import button: the system's picker, for sound files.
     callback import();
+    /// "Add synthesized SFX & music": the procedural sounds written
+    /// into Mine.
+    callback generate-synth();
     /// A row clicked: play it, or pause it when it is the one playing.
     callback preview(id: string);
     /// A row's plus: onto the timeline at the playhead, on the first lane

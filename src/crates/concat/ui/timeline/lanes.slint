@@ -5,7 +5,7 @@ import { Wave } from "../primitives/wave.slint";
 import { Theme } from "../theme/theme.slint";
 import { Fmt, Payload } from "../util.slint";
 import { Glyph, Icon } from "../icons.slint";
-import { ClipData, ClipKind, DropData, TimelineTool, TrackData } from "model.slint";
+import { ClipData, ClipKind, DropData, Markers, TimelineTool, TrackData } from "model.slint";
 import { ContextMenu, MenuItemData } from "../primitives/context-menu.slint";
 
 // The lanes: the ruler, the banded track stack, the clips on it, the playhead
@@ -306,7 +306,7 @@ component Clip inherits Rectangle {
             width: root.item.wave-span * parent.width;
             height: parent.height;
             commands: root.item.wave;
-            gain: root.item.volume;
+            gain: root.item.volume * root.item.wave-zoom;
             tint: Theme.wave;
         }
 
@@ -421,7 +421,7 @@ component Clip inherits Rectangle {
                 width: root.item.wave-span * parent.width;
                 height: parent.height - 1px;
                 commands: root.item.wave;
-                gain: root.item.volume;
+                gain: root.item.volume * root.item.wave-zoom;
                 tint: Theme.wave-video;
             }
 
@@ -1251,6 +1251,10 @@ export component Lanes inherits Rectangle {
     in property <float> scroll-left;
     /// Where the cut ends: how far a drag at the edge may scroll the view.
     in property <float> duration-seconds;
+    /// The render cache's current range, in seconds; cache-end <=
+    /// cache-start is none. Drawn as a bar at the ruler's foot.
+    in property <float> cache-start;
+    in property <float> cache-end;
     /// Hand tool: wheel and drag pan time instead of scrolling the stack.
     in property <bool> pan-mode: false;
     /// A click on a clip or on an empty lane sends the playhead there, as
@@ -1543,6 +1547,17 @@ export component Lanes inherits Rectangle {
                 height: 1px;
                 background: Theme.line;
             }
+        }
+
+        // The render cache's bar: the range playback reads from the
+        // rendered file, at the ruler's foot.
+        if root.cache-end > root.cache-start: Rectangle {
+            x: root.at(root.cache-start);
+            y: root.ruler-height - 3px;
+            width: (root.cache-end - root.cache-start) * root.px-per-second;
+            height: 3px;
+            background: Theme.accent;
+            visible: self.x + self.width > 0px && self.x < parent.width;
         }
 
         // The grid: one rule per ruler tick, so a clip edge can be read
@@ -1881,6 +1896,40 @@ export component Lanes inherits Rectangle {
                         root.scrubbed(Math.max(0, root.seconds-at(self.mouse-x)));
                     }
                 }
+            }
+        }
+
+        // Markers: a flag and its name on the ruler, in its colour.
+        // Clicking one puts the playhead there.
+        for marker in Markers.markers: Rectangle {
+            x: root.at(marker.at);
+            y: 0;
+            width: Math.max(14px, flag-label.preferred-width + 10px);
+            height: 16px;
+            visible: self.x > -80px && self.x < root.width;
+            background: marker.colour;
+            border-bottom-right-radius: Theme.r-xs;
+
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: 2px;
+                height: root.ruler-height;
+                background: marker.colour;
+            }
+            flag-label := Text {
+                x: 5px;
+                y: 0;
+                height: parent.height;
+                text: marker.name;
+                color: white;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Markers.jump(marker.id); }
             }
         }
 

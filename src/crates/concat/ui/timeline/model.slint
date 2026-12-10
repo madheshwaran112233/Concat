@@ -119,6 +119,9 @@ export struct ClipData {
     fade-out: float,
     /// linear gain, 1 being unity — the drawn waveform follows it
     volume: float,
+    /// waveform amplitude zoom (1, 2 or 4): scales only the drawn
+    /// waveform, never the volume line or the gain itself
+    wave-zoom: float,
     /// a title's words, for the body of a text clip
     text-body: string,
     /// The audio envelope as SVG path commands in a 1x1 viewbox, or empty.
@@ -356,6 +359,44 @@ export global Backdrop {
     /// Sizes the selected picture to the frame: whole inside it, or
     /// covering it.
     callback frame(fill: bool);
+}
+
+/// Auto-reframe's knobs: the shape to cut to and a manual nudge over
+/// where the person was found. A global like Backdrop, so the Video
+/// panel needs no threading; Rust owns the values and the job.
+export global Reframe {
+    /// 0 = 9:16, 1 = 1:1, 2 = 4:5.
+    in property <int> aspect;
+    /// Manual offset added to the found centre, as frame shares.
+    in property <float> manual-x;
+    in property <float> manual-y;
+    /// A reframe analysis is running.
+    in property <bool> running;
+
+    callback set-aspect(index: int);
+    callback set-manual(x: float, y: float);
+    callback apply();
+}
+
+/// One timeline marker, as the ruler draws it.
+export struct MarkerData {
+    id: string,
+    at: float,
+    name: string,
+    colour: color,
+}
+
+/// Markers and clip search: a global like Reframe, so the ruler, the
+/// timeline bar and Rust share one owner.
+export global Markers {
+    in property <[MarkerData]> markers;
+
+    callback add(name: string);
+    callback rename-nearest(name: string);
+    callback cycle-colour-nearest();
+    callback remove-nearest();
+    callback jump(id: string);
+    callback search(text: string, forward: bool);
 }
 
 /// The same again for the properties that are text rather than numbers.
