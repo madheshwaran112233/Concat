@@ -536,6 +536,18 @@ fn unity() -> f64 {
     1.0
 }
 
+/// One named chapter of an export, in timeline seconds.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportChapter {
+    /// Where it begins.
+    pub start: f64,
+    /// Where it ends.
+    pub end: f64,
+    /// Its title.
+    pub title: String,
+}
+
 /// Everything a full export needs: the destination, the output format, and
 /// the flattened clip list.
 #[derive(Clone, Deserialize)]
@@ -600,6 +612,10 @@ pub struct ExportRequest {
     pub canvas: [u8; 4],
     /// The flattened clip list to render.
     pub clips: Vec<ExportClip>,
+    /// Named chapters from the timeline's markers, carried into the
+    /// container when it keeps them. Empty when a request does not say.
+    #[serde(default)]
+    pub chapters: Vec<ExportChapter>,
     /// What lets this export be taken up again where it stopped, when
     /// whoever flattened it can say what the edit is; see [`parts`].
     /// None: an export that stops starts over.
@@ -1307,8 +1323,24 @@ pub fn render_on(
         });
         picture?;
 
+        let chapters: Vec<audio::Chapter> = request
+            .chapters
+            .iter()
+            .map(|chapter| audio::Chapter {
+                start: chapter.start,
+                end: chapter.end,
+                title: chapter.title.clone(),
+            })
+            .collect();
         let finished = match sound_mixed {
-            None => &silent,
+            None if chapters.is_empty() => &silent,
+            None => {
+                reporter.emit(total_frames, total_frames, "muxing");
+                op.step("mux");
+                audio::mux_with_chapters(&silent, None, &muxed, &chapters)
+                    .map_err(|error| error.to_string())?;
+                &muxed
+            }
             Some(took) => {
                 op.note(format_args!(
                     "sound mixed alongside the picture in {}",
@@ -1317,7 +1349,8 @@ pub fn render_on(
                 reporter.cancelled()?;
                 reporter.emit(total_frames, total_frames, "muxing");
                 op.step("mux");
-                audio::mux(&silent, &mixed, &muxed).map_err(|error| error.to_string())?;
+                audio::mux_with_chapters(&silent, Some(&mixed), &muxed, &chapters)
+                    .map_err(|error| error.to_string())?;
                 &muxed
             }
         };
@@ -2032,8 +2065,12 @@ fn render_picture(
 
     // A clip whose speed changes, or runs backwards, cannot be followed by a
     // paced decoder: each of its frames is sought by its own source time,
-    // through a pool that keeps the reader rolling where it can.
+    // through a pool that keeps the reader rolling where it can. The pool
+    // is export's own and adopts no proxies, and `frame_at` reads the file
+    // it is named regardless: an export is always the originals, however
+    // playback was set to scrub.
     let sought = concat_media::ReaderPool::with_defaults();
+    log::info!("export: reading originals (proxies are never exported)");
 
     // Each pass renders the whole cut from its first frame. There is a
     // second only when the first one's hardware encoder stopped taking
@@ -3646,6 +3683,7 @@ pub fn preview_plan(
         effect_time_offset: 0.0,
         canvas,
         clips: Vec::new(),
+        chapters: Vec::new(),
         resume: None,
     };
     PreviewPlan {
@@ -4983,6 +5021,7 @@ mod tests {
             hdr: false,
             effect_time_offset: 0.0,
             clips: vec![footage.clone()],
+            chapters: Vec::new(),
             resume: None,
         };
         let render = |request: &ExportRequest, stop: bool| {
@@ -5072,6 +5111,7 @@ mod tests {
             hdr: false,
             effect_time_offset: 0.0,
             clips: vec![footage],
+            chapters: Vec::new(),
             resume: None,
         };
         assert!(!nested.exists());
@@ -5155,6 +5195,7 @@ mod tests {
             hdr: false,
             effect_time_offset: 0.0,
             clips: vec![footage],
+            chapters: Vec::new(),
             resume: None,
         };
         let cancel = AtomicBool::new(false);
@@ -5244,6 +5285,7 @@ mod tests {
             hdr: false,
             effect_time_offset: 0.0,
             clips: vec![footage],
+            chapters: Vec::new(),
             resume: None,
         };
         let cancel = AtomicBool::new(false);
@@ -5348,6 +5390,7 @@ mod tests {
             hdr: false,
             effect_time_offset: 0.0,
             clips: vec![footage.clone(), sound.clone()],
+            chapters: Vec::new(),
             resume: None,
         };
         let render = |request: &ExportRequest| {
@@ -5542,6 +5585,7 @@ mod tests {
             hdr: false,
             effect_time_offset: 0.0,
             clips: vec![clip],
+            chapters: Vec::new(),
             resume: None,
         };
         let render = |request: &ExportRequest, lent: WgpuCompositor| {
@@ -5658,6 +5702,7 @@ mod tests {
             hdr: false,
             effect_time_offset: 0.0,
             clips: vec![clip],
+            chapters: Vec::new(),
             resume: None,
         };
         let middles = |clip: ExportClip, name: &str, lent: WgpuCompositor| {
@@ -6057,6 +6102,7 @@ mod tests {
             hdr: false,
             effect_time_offset: 0.0,
             clips: pictures.into_iter().chain([sound]).collect(),
+            chapters: Vec::new(),
             resume: None,
         };
         let cancel = AtomicBool::new(false);

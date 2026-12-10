@@ -1,0 +1,41 @@
+# Words land one at a time like typed keys, spoken word in green.
+format = 1
+
+[caption]
+id = "concat.typewriter"
+name_key = "captionStyle.typewriter"
+[caption.names]
+en = "Typewriter"
+[caption.samples]
+en = "Word by\nword"
+fr = "Mot à\nmot"
+ja = "一語\nずつ"
+ur = "لفظ بہ\nلفظ"
+"zh-Hans" = "逐词\n出现"
+"zh-TW" = "逐詞\n出現"
+es = "Palabra por\npalabra"
+hi = "शब्द दर\nशब्द"
+de = "Wort für\nWort"
+
+[layout]
+chars_per_line = 30
+lines = 1
+max_seconds = 3.5
+
+[look]
+font_family = "Hanken Grotesk"
+font_weight = 700
+color = "#f8f9fa"
+outline = "#000000"
+outline_width = 0.004
+shadow = true
+
+[words.upcoming]
+opacity = 0.0
+
+[words.spoken]
+color = "#36e26b"
+
+[motion]
+kind = "rise"
+seconds = 0.08

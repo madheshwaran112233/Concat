@@ -1,0 +1,43 @@
+# Quiet sentence-case captions; only the spoken word is underlined
+# by colour, nothing shouts.
+format = 1
+
+[caption]
+id = "concat.minimal"
+name_key = "captionStyle.minimal"
+[caption.names]
+en = "Minimal"
+[caption.samples]
+en = "Quiet and\nclear"
+fr = "Calme et\nclair"
+ja = "静かに\n明確に"
+ur = "خاموش اور\nواضح"
+"zh-Hans" = "安静\n清晰"
+"zh-TW" = "安靜\n清晰"
+es = "Tranquilo y\nclaro"
+hi = "शांत और\nस्पष्ट"
+de = "Ruhig und\nklar"
+
+[layout]
+chars_per_line = 38
+lines = 2
+max_seconds = 4.0
+
+[look]
+font_family = "Hanken Grotesk"
+font_weight = 600
+size = 0.9
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.003
+shadow = true
+
+[words.upcoming]
+opacity = 0.55
+
+[words.spoken]
+color = "#ffd60a"
+
+[motion]
+kind = "fade"
+seconds = 0.1

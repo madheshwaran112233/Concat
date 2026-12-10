@@ -1,0 +1,46 @@
+# Word-by-word karaoke in neon: the spoken word glows cyan and grows,
+# said words stay bright, upcoming words wait dimmed.
+format = 1
+
+[caption]
+id = "concat.neon"
+name_key = "captionStyle.neon"
+[caption.names]
+en = "Neon Karaoke"
+[caption.samples]
+en = "Each word\nlights up"
+fr = "Chaque mot\ns'allume"
+ja = "一語ずつ\n光る"
+ur = "ہر لفظ\nچمکتا ہے"
+"zh-Hans" = "每个词\n都亮起"
+"zh-TW" = "每個詞\n都亮起"
+es = "Cada palabra\nse ilumina"
+hi = "हर शब्द\nचमकता है"
+de = "Jedes Wort\nleuchtet"
+
+[layout]
+chars_per_line = 28
+lines = 1
+max_seconds = 3.5
+
+[look]
+font_family = "Hanken Grotesk"
+font_weight = 900
+color = "#ffffff"
+outline = "#062a33"
+outline_width = 0.006
+shadow = true
+
+[words.upcoming]
+opacity = 0.4
+
+[words.spoken]
+color = "#22d3ee"
+scale = 1.18
+
+[words.said]
+color = "#a5f3fc"
+
+[motion]
+kind = "pop"
+seconds = 0.14

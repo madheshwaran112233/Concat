@@ -1,0 +1,42 @@
+# Big yellow words, the spoken one boxed in black: short-form staple.
+format = 1
+
+[caption]
+id = "concat.bold-yellow"
+name_key = "captionStyle.boldYellow"
+[caption.names]
+en = "Bold Yellow"
+[caption.samples]
+en = "BIG AND\nYELLOW"
+fr = "GRAND ET\nJAUNE"
+ja = "大きく\n黄色く"
+ur = "بڑا اور\nپیلا"
+"zh-Hans" = "大而\n黄"
+"zh-TW" = "大而\n黃"
+es = "GRANDE Y\nAMARILLO"
+hi = "बड़ा और\nपीला"
+de = "GROSS UND\nGELB"
+
+[layout]
+chars_per_line = 22
+lines = 1
+words_per_line = 3
+max_seconds = 2.5
+
+[look]
+font_family = "Hanken Grotesk"
+font_weight = 900
+size = 1.2
+case = "upper"
+color = "#ffd60a"
+outline = "#000000"
+outline_width = 0.008
+shadow = true
+
+[words.spoken]
+plate = "#000000"
+scale = 1.12
+
+[motion]
+kind = "bounce"
+seconds = 0.16
