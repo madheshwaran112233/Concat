@@ -37,6 +37,20 @@ use crate::pool::{FrameRequest, ReaderPool};
 /// after its frame is due, small enough that a seek wastes little.
 pub const AHEAD: u32 = 8;
 
+/// The decode-ahead depth in effect: [`AHEAD`] until a performance
+/// mode moves it (Smooth decodes further ahead, Eco barely at all).
+static AHEAD_NOW: AtomicU64 = AtomicU64::new(AHEAD as u64);
+
+/// Sets the decode-ahead depth, clamped to a sane march.
+pub fn set_ahead(frames: u32) {
+    AHEAD_NOW.store(u64::from(frames.clamp(1, 32)), Ordering::Relaxed);
+}
+
+/// The decode-ahead depth in effect.
+pub fn ahead() -> u32 {
+    AHEAD_NOW.load(Ordering::Relaxed) as u32
+}
+
 /// How far a cursor may move on from the last one, in its own direction
 /// and at its own rate, and still be the same playback: its queue is kept
 /// and added to, not thrown away. Further is a seek.
