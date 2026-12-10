@@ -11,8 +11,10 @@ import { ContextMenu, MenuItemData, MenuMetrics, MenuRow } from "../primitives/c
 import { HairlineSplitter } from "splitter.slint";
 import { ThinHScrollbar, ThinScrollbar } from "../primitives/scrollbar.slint";
 import {
-    ClipData, DropData, TimelineTabData, TimelineTool, TrackData, TrackSize,
+    ClipData, DropData, Markers, TimelineTabData, TimelineTool, TrackData, TrackSize,
 } from "../timeline/model.slint";
+import { SearchField } from "../inspector/controls.slint";
+import { Button, Field } from "../primitives/modal.slint";
 import { TimelineTabs } from "../timeline/tabs.slint";
 import { TimelineTray } from "../timeline/tray.slint";
 import { TrackHeaders } from "../timeline/track-header.slint";
@@ -81,6 +83,8 @@ export component TimelinePane inherits Rectangle {
     callback hovered(seconds: float);
     callback hover-ended();
     /// Bumped to open the preview axis menu; see ContextMenu.token.
+    property <string> clip-search;
+    property <string> marker-name;
     property <int> axis-token;
     /// Bumped to open the freeze, mirror and rotate menu.
     property <int> transform-token;
@@ -151,6 +155,8 @@ export component TimelinePane inherits Rectangle {
     in property <float> seconds-per-pixel: 0.05;
     /// Where the cut ends, in seconds; see the bar under the lanes.
     in property <float> duration-seconds;
+    in property <float> cache-start;
+    in property <float> cache-end;
     in-out property <length> track-scroll;
 
     callback scrubbed(seconds: float);
@@ -605,6 +611,63 @@ export component TimelinePane inherits Rectangle {
             zoom(factor) => { root.zoom(factor, -1); }
         }
 
+        // Clip search and markers, one slim row: find a clip by name,
+        // drop a named marker at the playhead, and work on the marker
+        // nearest it (rename, colour, delete).
+        Rectangle {
+            height: 36px;
+            background: Theme.panel;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 6px;
+
+                SearchField {
+                    width: 180px;
+                    placeholder: I18n.t("timelinePane.searchClips");
+                    edited(text) => { root.clip-search = text; }
+                }
+                Button {
+                    label: I18n.t("timelinePane.searchNext");
+                    clicked => { Markers.search(root.clip-search, true); }
+                }
+                Button {
+                    label: I18n.t("timelinePane.searchPrev");
+                    clicked => { Markers.search(root.clip-search, false); }
+                }
+                Rectangle { width: 12px; }
+                Field {
+                    width: 160px;
+                    value: root.marker-name;
+                    placeholder: I18n.t("timelinePane.markerName");
+                    edited(text) => { root.marker-name = text; }
+                    accepted(text) => { Markers.add(text); }
+                }
+                Button {
+                    label: I18n.t("timelinePane.addMarker");
+                    glyph: Glyph.tag;
+                    clicked => { Markers.add(root.marker-name); }
+                }
+                Button {
+                    label: I18n.t("timelinePane.renameMarker");
+                    clicked => { Markers.rename-nearest(root.marker-name); }
+                }
+                Button {
+                    label: I18n.t("timelinePane.markerColour");
+                    clicked => { Markers.cycle-colour-nearest(); }
+                }
+                Button {
+                    label: I18n.t("timelinePane.deleteMarker");
+                    glyph: Glyph.trash;
+                    clicked => { Markers.remove-nearest(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+
         // The lane grid. Positioned by hand for the reason the workspace is:
         // the header column is a fixed width and the lanes are the remainder,
         // and saying that outright is shorter than a layout and the stretch
@@ -657,6 +720,8 @@ export component TimelinePane inherits Rectangle {
                 tracks: root.tracks;
                 clips: root.clips;
                 duration-seconds: root.duration-seconds;
+                cache-start: root.cache-start;
+                cache-end: root.cache-end;
                 key-marks: root.key-marks;
                 tool: root.tool;
                 playhead: root.playhead;

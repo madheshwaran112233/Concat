@@ -749,6 +749,8 @@ export component PreviewPane inherits Rectangle {
     in property <float> frame-rate: 30;
     in property <int> ratio-index;
     in property <int> quality-index;
+    /// The tier Adaptive is at, said beside the picker; empty otherwise.
+    in property <string> quality-label;
 
     /// A library look is shown over the picture without being laid down.
     in property <bool> previewing;
@@ -802,6 +804,7 @@ export component PreviewPane inherits Rectangle {
     /// The picture's right-click menu chose Save Video Frame As.
     /// https://github.com/jub0t/Concat/issues/238
     callback save-frame();
+    callback save-thumbnail();
     /// Bumped on every right-click on the picture; opens `frame-menu`.
     property <int> frame-token;
     callback stage-grip-pressed(id: string, grip: int, x: float, y: float);
@@ -1354,14 +1357,22 @@ export component PreviewPane inherits Rectangle {
                     // What fraction of the frame the engine composites for the
                     // monitor, and the reason a 4K timeline stays scrubbable
                     // on a laptop.
+                    if root.quality-label != "" && root.width >= 612px: Text {
+                        text: root.quality-label;
+                        color: Theme.fg-muted;
+                        font-family: Theme.font-technical;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                    }
+
                     if root.width >= 612px: VerticalLayout {
                         alignment: center;
                         Select {
                             snug: true;
                             width: self.natural-width;
                             current: root.quality-index;
-                            options: [I18n.t("common.full"), I18n.t("previewPane.half"), I18n.t("previewPane.quarter")];
-                            details: ["1:1", "1:2", "1:4"];
+                            options: [I18n.t("common.full"), I18n.t("previewPane.half"), I18n.t("previewPane.quarter"), I18n.t("previewPane.adaptive")];
+                            details: ["1:1", "1:2", "1:4", "auto"];
                             changed(index) => { root.quality-changed(index); }
                         }
                     }
@@ -1406,6 +1417,17 @@ export component PreviewPane inherits Rectangle {
         height: parent.height;
         items: [
             {
+                id: "save-thumbnail",
+                label: I18n.t("previewPane.saveThumbnailAs"),
+                kind: MenuRow.action,
+                glyph: Glyph.image,
+                shortcut: "",
+                enabled: true,
+                danger: false,
+                checkable: false,
+                checked: false,
+            },
+            {
                 id: "save-frame",
                 label: I18n.t("previewPane.saveFrameAs"),
                 kind: MenuRow.action,
@@ -1417,11 +1439,14 @@ export component PreviewPane inherits Rectangle {
                 checked: false,
             },
         ];
-        menu-height: MenuMetrics.action + MenuMetrics.padding;
+        menu-height: MenuMetrics.action * 2 + MenuMetrics.padding;
         token: root.frame-token;
         selected(id) => {
             if (id == "save-frame") {
                 root.save-frame();
+            }
+            if (id == "save-thumbnail") {
+                root.save-thumbnail();
             }
         }
     }

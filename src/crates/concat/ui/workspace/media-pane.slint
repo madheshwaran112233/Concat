@@ -9,6 +9,7 @@ import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 import { TextAlignment } from "../timeline/model.slint";
 import { CatalogueEntryData, Library } from "../inspector/clip-inspector.slint";
 import { SearchField } from "../inspector/controls.slint";
+import { Field } from "../primitives/modal.slint";
 import { TextPresetData } from "../inspector/style-picker.slint";
 export { TextPresetData }
 import { Select } from "../primitives/select.slint";
@@ -59,12 +60,158 @@ export struct MediaItemData {
     /// once it is there, or for a file that gets none. Until then a scrub
     /// over it reads the file itself and lags; see concat_host::proxy.
     preparing: float,
+    /// "Proxy 720p" once its proxy is there and in use, "Proxy off"
+    /// when the card turned it off, empty when there is none. While
+    /// one is being written the preparing line says so instead.
+    proxy-label: string,
+    /// A template slot: its file is a stand-in a template fill replaces.
+    placeholder: bool,
 }
 
 export struct TemplateCardData {
     path: string,
     name: string,
     dimensions: string,
+    /// The bundle's poster, empty when it has none.
+    thumbnail: image,
+}
+
+// One saved template: its poster, name and frame, Use on the card itself,
+// rename in the field under it (Enter or the word beside it), delete on
+// the bin - which asks first, in Rust.
+component TemplateCard inherits Rectangle {
+    in property <TemplateCardData> template;
+    callback used();
+    callback renamed(name: string);
+    callback deleted();
+
+    property <string> draft: root.template.name;
+    height: 96px;
+    border-radius: Theme.r;
+    background: touch.has-hover ? Theme.field-hover : Theme.field;
+
+    touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 60px;
+        mouse-cursor: pointer;
+        clicked => { root.used(); }
+    }
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            height: 44px;
+
+            Rectangle {
+                width: 64px;
+                height: 44px;
+                border-radius: Theme.r-sm;
+                background: Theme.raised;
+                clip: true;
+
+                if root.template.thumbnail.width > 0: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.template.thumbnail;
+                    image-fit: cover;
+                }
+                if root.template.thumbnail.width == 0: Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    glyph: Glyph.slot;
+                    size: 16px;
+                    tint: Theme.fg-muted;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+
+                Text {
+                    text: root.template.name;
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.template.dimensions;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                }
+            }
+
+            Text {
+                text: I18n.t("mediaPane.useTemplate");
+                color: touch.has-hover ? Theme.accent : Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: Theme.r-sm;
+                background: bin.has-hover ? Theme.danger : Colors.transparent;
+
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    glyph: Glyph.trash;
+                    size: 13px;
+                    tint: bin.has-hover ? Theme.on-accent : Theme.fg-muted;
+                }
+                bin := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.deleted(); }
+                }
+                Tip {
+                    text: I18n.t("mediaPane.deleteTemplate");
+                    active: bin.has-hover;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Field {
+                horizontal-stretch: 1;
+                value: root.template.name;
+                placeholder: I18n.t("mediaPane.templateName");
+                edited(text) => { root.draft = text; }
+                accepted(text) => { root.renamed(text); }
+            }
+            Rectangle {
+                width: rename-label.width + 12px;
+                height: 28px;
+                border-radius: Theme.r-sm;
+                background: rename-touch.has-hover ? Theme.field-hover : Colors.transparent;
+
+                rename-label := Text {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    text: I18n.t("mediaPane.renameTemplate");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                }
+                rename-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.renamed(root.draft); }
+                }
+            }
+        }
+    }
+
 }
 
 // ── the page strip ───────────────────────────────────────────────────────────
@@ -595,7 +742,24 @@ export component MediaCard inherits Rectangle {
                     preparing := Text {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
-                        text: I18n.t1("mediaPane.preparing", Math.round(root.item.preparing * 100));
+                        text: I18n.t1("mediaPane.proxyPreparing", Math.round(root.item.preparing * 100));
+                        color: Theme.on-scrim;
+                        font-family: Theme.font-technical;
+                        font-size: Theme.fs-xs;
+                    }
+                }
+                if root.item.preparing < 0 && root.item.proxy-label != "": Rectangle {
+                    x: 4px;
+                    y: 4px;
+                    width: proxy-badge.width + 7px;
+                    height: proxy-badge.height + 2px;
+                    border-radius: Theme.r-xs;
+                    background: Theme.scrim;
+
+                    proxy-badge := Text {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        text: root.item.proxy-label;
                         color: Theme.on-scrim;
                         font-family: Theme.font-technical;
                         font-size: Theme.fs-xs;
@@ -633,6 +797,23 @@ export component MediaCard inherits Rectangle {
                         glyph: SourcePreview.playing ? Glyph.pause : Glyph.play;
                         size: 12px;
                         tint: Theme.on-scrim;
+                    }
+                }
+
+                if root.item.placeholder: Rectangle {
+                    x: 4px;
+                    y: parent.height - self.height - 4px;
+                    width: slot-badge.width + 7px;
+                    height: slot-badge.height + 2px;
+                    border-radius: Theme.r-xs;
+                    background: Theme.accent;
+
+                    slot-badge := Text {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        text: I18n.t("mediaPane.templateSlotBadge");
+                        color: Theme.on-accent;
+                        font-size: Theme.fs-xs;
                     }
                 }
 
@@ -1539,6 +1720,12 @@ export component ShapeGrid inherits Rectangle {
         { id: "arrow", label: I18n.t("mediaPane.shapeArrow"), commands: "M3 12h18 M15 6l6 6-6 6" },
         { id: "double-arrow", label: I18n.t("mediaPane.shapeDoubleArrow"),
             commands: "M3 12h18 M9 6l-6 6 6 6 M15 6l6 6-6 6" },
+        { id: "burst", label: I18n.t("mediaPane.shapeBurst"),
+            commands: "M12 2l2 4 4-2-1 4 5 1-4 3 4 3-5 1 1 4-4-2-2 4-2-4-4 2 1-4-5-1 4-3-4-3 5-1-1-4 4 2z" },
+        { id: "badge", label: I18n.t("mediaPane.shapeBadge"),
+            commands: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M6 12a6 6 0 1 0 12 0a6 6 0 1 0 -12 0" },
+        { id: "sparkle", label: I18n.t("mediaPane.shapeSparkle"),
+            commands: "M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z" },
     ];
 
     property <length> gap: 8px;
@@ -1612,6 +1799,9 @@ export component MediaPane inherits Rectangle {
     /// its pick and the answer comes back here, so the editor can narrow
     /// the bin itself - to all its media, for a file it just made.
     in property <MediaFilter> filter: MediaFilter.all;
+    /// Folder picker rows, "All folders" first; `folder` is the pick.
+    in property <[string]> folders;
+    in property <int> folder-index;
     /// See Editor.media-jump-token: turn to the Media page.
     in property <int> jump-token;
     changed jump-token => { root.tab = 0; }
@@ -1643,11 +1833,16 @@ export component MediaPane inherits Rectangle {
     callback captions-cancel();
     callback captions-import-srt();
     callback captions-export-srt();
+    callback captions-translate-es();
+    callback captions-translate-hi();
 
     callback import-media();
     callback filter-changed(filter: MediaFilter);
     /// The sort dropdown beside the import button picked a new order.
     callback sort-changed(index: int);
+    callback search-changed(text: string);
+    callback folder-changed(folder: string);
+    callback move-to-folder(folder: string);
     /// A press on the bin's floor; see Editor.blur.
     callback floor-pressed();
     callback select(id: int, toggle: bool, range: bool);
@@ -1698,9 +1893,12 @@ export component MediaPane inherits Rectangle {
     /// The saved templates available in the user's library.
     in property <[TemplateCardData]> templates;
     /// Templates page: open the save-as-template flow for this project.
-    callback save-template();
+    callback save-template(name: string);
     /// Create a new project from one of the saved templates.
     callback use-template(path: string);
+    callback rename-template(path: string, name: string);
+    callback delete-template(path: string);
+    callback template-search-changed(text: string);
     /// Adjustments page: bring in `.cube` tables as looks of the user's own.
     callback import-lut();
     /// Adjustments page: lay an adjustment layer at the playhead, called
@@ -1765,6 +1963,7 @@ export component MediaPane inherits Rectangle {
     /// 0 = Adjustment layer, 1 = LUTs
     property <int> adjustments-category;
     property <bool> templates-open: true;
+    property <string> template-save-name;
     property <bool> user-open: true;
     /// The Effects page shows the sound's shelves rather than the
     /// picture's: whichever heading's row was picked last.
@@ -2445,6 +2644,67 @@ export component MediaPane inherits Rectangle {
                     }
                 }
 
+                // Search and folders: narrow the bin by words, or to one
+                // folder the person filed cards under. The search takes
+                // the give in a narrow seat; the picker keeps its width.
+                if root.tab == 0: HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+
+                    SearchField {
+                        horizontal-stretch: 1;
+                        placeholder: I18n.t("mediaPane.searchMedia");
+                        edited(text) => { root.search-changed(text); }
+                    }
+                    // In a narrow seat the search keeps the row (it
+                    // matches folder names too); the picker returns
+                    // when there is room for both.
+                    if root.width >= 320px: Select {
+                        horizontal-stretch: 0;
+                        width: 128px;
+                        options: root.folders;
+                        current: root.folder-index;
+                        changed(index) => {
+                            root.folder-changed(index == 0 ? "" : root.folders[index]);
+                        }
+                    }
+                }
+
+                // File the selection under a folder: type a name (a new
+                // folder is just a name no card has yet), or clear it
+                // back to the root with an empty field.
+                if root.tab == 0 && root.selected-count >= 1: HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+
+                    folder-name := SearchField {
+                        horizontal-stretch: 1;
+                        placeholder: I18n.t("mediaPane.folderName");
+                    }
+                    Rectangle {
+                        width: move-label.width + 20px;
+                        height: Theme.h + 4px;
+                        border-radius: Theme.r;
+                        background: move-area.has-hover ? Theme.field-active : Theme.raised;
+                        animate background { duration: 120ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+                        move-label := Text {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            text: I18n.t("mediaPane.moveToFolder");
+                            color: Theme.fg;
+                            font-size: Theme.fs-sm;
+                        }
+                        move-area := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.move-to-folder(folder-name.text); }
+                        }
+                    }
+                }
+
                 // Only worth a row when a multiple selection exists — one
                 // selected card is deleted from the card itself.
                 if root.tab == 0 && root.selected-count > 1: HorizontalLayout {
@@ -2555,6 +2815,10 @@ export component MediaPane inherits Rectangle {
                         busy: Sounds.importing;
                         clicked => { Sounds.import(); }
                     }
+                    ImportButton {
+                        label: I18n.t("sounds.generateSynth");
+                        clicked => { Sounds.generate-synth(); }
+                    }
                     if Sounds.mine.length > 0: Text {
                         text: I18n.t("sounds.mineHint");
                         color: Theme.fg-muted;
@@ -2622,6 +2886,8 @@ export component MediaPane inherits Rectangle {
                         cancel => { root.captions-cancel(); }
                         import-srt => { root.captions-import-srt(); }
                         export-srt => { root.captions-export-srt(); }
+            translate-es => { root.captions-translate-es(); }
+            translate-hi => { root.captions-translate-hi(); }
                     }
                 }
                 if root.tab == 1: HorizontalLayout {
@@ -2844,14 +3110,27 @@ export component MediaPane inherits Rectangle {
                     text: I18n.t("mediaPane.noUserMediaYet");
                 }
 
-                // Templates: save a project or start a new one from a saved template.
-                if root.tab == 6: HorizontalLayout {
+                // Templates: save a project under a name, search the
+                // library, or start a new one from a saved template.
+                if root.tab == 6: VerticalLayout {
                     padding: 8px;
+                    spacing: 8px;
 
+                    SearchField {
+                        height: Theme.h + 6px;
+                        placeholder: I18n.t("mediaPane.searchTemplates");
+                        edited(text) => { root.template-search-changed(text); }
+                    }
+                    Field {
+                        value: root.template-save-name;
+                        placeholder: I18n.t("mediaPane.templateSaveName");
+                        edited(text) => { root.template-save-name = text; }
+                        accepted(text) => { root.save-template(text); }
+                    }
                     ImportButton {
                         label: I18n.t("mediaPane.saveProjectTemplate");
                         glyph: Glyph.slot;
-                        clicked => { root.save-template(); }
+                        clicked => { root.save-template(root.template-save-name); }
                     }
                 }
 
@@ -2860,57 +3139,11 @@ export component MediaPane inherits Rectangle {
                     padding-right: 8px;
                     spacing: 8px;
 
-                    for template in root.templates: Rectangle {
-                        height: 60px;
-                        border-radius: Theme.r;
-                        background: touch.has-hover ? Theme.field-hover : Theme.field;
-
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            spacing: 10px;
-
-                            Icon {
-                                glyph: Glyph.slot;
-                                size: 16px;
-                                tint: Theme.fg-muted;
-                            }
-
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 2px;
-
-                                Text {
-                                    text: template.name;
-                                    color: Theme.fg;
-                                    font-size: Theme.fs;
-                                    overflow: elide;
-                                }
-
-                                Text {
-                                    text: template.dimensions;
-                                    color: Theme.fg-muted;
-                                    font-size: Theme.fs-sm;
-                                }
-                            }
-
-                            Text {
-                                text: I18n.t("mediaPane.useTemplate");
-                                color: touch.has-hover ? Theme.accent : Theme.fg-muted;
-                                font-size: Theme.fs-sm;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        touch := TouchArea {
-                            x: 0;
-                            y: 0;
-                            width: parent.width;
-                            height: parent.height;
-                            mouse-cursor: pointer;
-                            clicked => { root.use-template(template.path); }
-                        }
+                    for template in root.templates: TemplateCard {
+                        template: template;
+                        used => { root.use-template(template.path); }
+                        renamed(name) => { root.rename-template(template.path, name); }
+                        deleted => { root.delete-template(template.path); }
                     }
                 }
 
