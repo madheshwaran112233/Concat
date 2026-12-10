@@ -68,6 +68,14 @@ pub enum SettingsMsg {
     /// The scrub copies switch: whether every video gets a small copy that
     /// a scrub reads; see `Preferences::scrub_copies`.
     ProxiesChanged(bool),
+    /// The proxy resolution row: 0 = 1080p, 1 = 720p, 2 = 480p.
+    ProxyResolutionChanged(i32),
+    /// The proxy import row: 0 Always, 1 Never, 2 Ask on import.
+    ProxyImportChanged(i32),
+    /// Only videos larger than 1080p get proxies on import.
+    ProxyOnlyLargeChanged(bool),
+    /// The performance row: 0 Smooth, 1 Balanced, 2 Eco.
+    PerformanceChanged(i32),
     /// The remember-layout switch: whether a launch opens on the last
     /// session's panels and window size.
     RememberLayoutChanged(bool),
@@ -215,8 +223,22 @@ impl ModelState {
 /// whichever list it is on; `None` for one that cannot be installed from
 /// a single file.
 fn model_sources(id: &str) -> Option<(String, Vec<String>)> {
+    if let Some(spec) = vision_spec(id) {
+        return Some((
+            spec.file.to_owned(),
+            concat_host::models::sources(spec.file, spec.upstream),
+        ));
+    }
     concat_speech::Transcriber::model_sources(id)
         .or_else(|| concat_speech::Speech::model_sources(id))
+}
+
+/// The vision model a `vision:<name>` settings id names.
+fn vision_spec(id: &str) -> Option<&'static concat_vision::models::ModelSpec> {
+    let name = id.strip_prefix("vision:")?;
+    concat_vision::models::MODELS
+        .iter()
+        .find(|spec| spec.id.name() == name)
 }
 
 /// A failed download, as the row under the model says it.
@@ -272,6 +294,9 @@ pub struct SettingsPane {
     /// closes under a listening row, so a key pressed in the editor
     /// afterwards dispatches rather than binding.
     pub capturing: Option<String>,
+    /// The last rebind conflict, said on the page itself (not only a
+    /// toast that fades): which action lost its key. Empty for none.
+    pub conflict_warning: String,
     pub language: usize,
     /// The switch that keeps the playhead inside the content.
     pub playhead_stops: bool,
@@ -292,6 +317,10 @@ pub struct SettingsPane {
     pub transcribers: Vec<ModelState>,
     /// The voice models, installed or not.
     pub voices: Vec<ModelState>,
+    /// The vision models (cutout, enhance, voice isolation).
+    pub vision: Vec<ModelState>,
+    /// Stop flag for a vision model download in flight.
+    vision_cancel: Arc<AtomicBool>,
     /// The Version page's list: the stable releases from 0.2.5 on, newest
     /// first, once GitHub has been asked.
     pub releases: Vec<Release>,
@@ -331,6 +360,7 @@ impl SettingsPane {
                 // in software (concat_media::hardware). Linux has no default
                 // device, so there this is software as before.
                 concat_media::set_hardware_decode(true);
+                studio.prefs.performance_mode().apply();
                 self.download_source = Self::download_source(studio).0;
                 self.download_base = studio.prefs.download_base.clone().unwrap_or_default();
                 Self::apply_download_source(studio);
@@ -365,7 +395,10 @@ impl SettingsPane {
                     self.check_updates();
                 }
             }
-            SettingsMsg::ShortcutCapture(id) => self.capturing = Some(id),
+            SettingsMsg::ShortcutCapture(id) => {
+                self.conflict_warning.clear();
+                self.capturing = Some(id);
+            }
             SettingsMsg::ShortcutReset(id) => {
                 log::info!("settings: Shortcuts {id} reset");
                 self.capturing = None;
@@ -374,12 +407,14 @@ impl SettingsPane {
                 // The shipped chord came back off whoever was holding
                 // it, and that row now has no key until it is reset.
                 if let Some(lost) = lost {
+                    self.conflict_warning = tf("shortcuts.conflictWarning", &[&keymap::name(lost)]);
                     studio.notify(&tf("shortcuts.unboundNow", &[&keymap::name(lost)]), false);
                 }
             }
             SettingsMsg::ShortcutResetAll => {
                 log::info!("settings: Shortcuts all reset");
                 self.capturing = None;
+                self.conflict_warning.clear();
                 keymap::reset_all(&mut studio.prefs);
                 studio.prefs.save(&studio.host.dirs);
             }
@@ -451,9 +486,55 @@ impl SettingsPane {
                 log::info!("settings: Scrub copies {}", on_off(on));
                 studio.prefs.scrub_copies = Some(on);
                 studio.prefs.save(&studio.host.dirs);
+                studio.proxies_changed();
                 // On, the media already in the project gets its scrub copies
                 // straight away (refresh_art's stamp holds the switch);
                 // off, playback reads the files from the next frame.
+            }
+            SettingsMsg::ProxyResolutionChanged(index) => {
+                let Some(resolution) = usize::try_from(index)
+                    .ok()
+                    .and_then(concat_host::proxy::ProxyResolution::at)
+                else {
+                    return;
+                };
+                log::info!("settings: Proxy resolution {}p", resolution.short_side());
+                studio.prefs.proxy_resolution = Some(resolution);
+                studio.prefs.save(&studio.host.dirs);
+                // The size is in a copy's name: seen to again at the
+                // new one, and the old copies swept on the next open.
+                studio.proxies_changed();
+            }
+            SettingsMsg::ProxyImportChanged(index) => {
+                let Some(mode) = usize::try_from(index)
+                    .ok()
+                    .and_then(crate::prefs::ProxyImportMode::at)
+                else {
+                    return;
+                };
+                log::info!("settings: Proxies on import {mode:?}");
+                studio.prefs.proxy_import_mode = Some(mode);
+                studio.prefs.save(&studio.host.dirs);
+                studio.proxies_changed();
+            }
+            SettingsMsg::ProxyOnlyLargeChanged(on) => {
+                log::info!("settings: Proxies only larger than 1080p {}", on_off(on));
+                studio.prefs.proxy_only_large = Some(on);
+                studio.prefs.save(&studio.host.dirs);
+                studio.proxies_changed();
+            }
+            SettingsMsg::PerformanceChanged(index) => {
+                let Some(mode) = usize::try_from(index)
+                    .ok()
+                    .and_then(concat_host::performance::PerformanceMode::at)
+                else {
+                    return;
+                };
+                log::info!("settings: Performance {mode:?}");
+                studio.prefs.performance_mode = Some(mode);
+                studio.prefs.save(&studio.host.dirs);
+                mode.apply();
+                studio.trim_thumbnails();
             }
             SettingsMsg::RememberLayoutChanged(on) => {
                 log::info!("settings: Remember layout {}", on_off(on));
@@ -538,7 +619,18 @@ impl SettingsPane {
                 self.drop_server_draft();
             }
             SettingsMsg::ModelActivated(id) => {
-                if self.is_transcriber(&id) {
+                if let Some(spec) = vision_spec(&id) {
+                    log::info!("settings: AI model {id}");
+                    studio.prefs.vision_model = Some(spec.id.name().to_owned());
+                    studio.prefs.ai_model_level = Some(
+                        match concat_host::colour_ai::ModelLevel::for_bytes(spec.bytes) {
+                            concat_host::colour_ai::ModelLevel::Small => "small",
+                            concat_host::colour_ai::ModelLevel::Medium => "medium",
+                            concat_host::colour_ai::ModelLevel::Large => "large",
+                        }
+                        .to_owned(),
+                    );
+                } else if self.is_transcriber(&id) {
                     log::info!("settings: Models {id}");
                     studio.prefs.transcriber_model = Some(id);
                 } else {
@@ -577,14 +669,23 @@ impl SettingsPane {
                 }
             }
             SettingsMsg::ModelCancel(id) => {
-                if self.is_transcriber(&id) {
+                if vision_spec(&id).is_some() {
+                    self.vision_cancel.store(true, Ordering::Relaxed);
+                } else if self.is_transcriber(&id) {
                     studio.host.transcriber.cancel_download();
                 } else {
                     studio.host.speech.cancel_download();
                 }
             }
             SettingsMsg::ModelRemove(id) => {
-                let result = if self.is_transcriber(&id) {
+                let result = if let Some(spec) = vision_spec(&id) {
+                    let file = concat_vision::models::model_file(&studio.host.dirs.data, spec.id);
+                    match std::fs::remove_file(&file) {
+                        Ok(()) => Ok(()),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                        Err(error) => Err(error.to_string()),
+                    }
+                } else if self.is_transcriber(&id) {
                     studio.host.transcriber.delete_model(&studio.host.dirs, &id)
                 } else {
                     studio.host.speech.delete_model(&studio.host.dirs, &id)
@@ -629,6 +730,11 @@ impl SettingsPane {
                         studio.notify(&t("settings.modelReady"), false);
                         if self.is_transcriber(&id) && studio.prefs.transcriber_model.is_none() {
                             studio.prefs.transcriber_model = Some(id.clone());
+                        } else if vision_spec(&id).is_some() {
+                            if studio.prefs.vision_model.is_none() {
+                                studio.prefs.vision_model =
+                                    id.strip_prefix("vision:").map(str::to_owned);
+                            }
                         } else if !self.is_transcriber(&id) && studio.prefs.tts_model.is_none() {
                             studio.prefs.tts_model = Some(id.clone());
                         }
@@ -1056,6 +1162,7 @@ impl SettingsPane {
             .transcribers
             .iter()
             .chain(self.voices.iter())
+            .chain(self.vision.iter())
             .filter(|model| model.fetched.is_some())
             .map(|model| (model.id.clone(), (model.fetched, model.unpacking)))
             .collect();
@@ -1063,6 +1170,7 @@ impl SettingsPane {
             .transcribers
             .iter()
             .chain(self.voices.iter())
+            .chain(self.vision.iter())
             .filter_map(|model| Some((model.id.clone(), model.failure.clone()?)))
             .collect();
         let chosen_transcriber = studio.prefs.transcriber_model.clone();
@@ -1130,6 +1238,43 @@ impl SettingsPane {
                 })
                 .collect();
         }
+        // The vision models, from the host catalogue (real sizes and
+        // checksums; RAM/speed are estimates, said in the note).
+        {
+            let chosen = studio.prefs.vision_model.clone();
+            self.vision = concat_host::colour_ai::model_catalog()
+                .into_iter()
+                .filter(|entry| entry.folder == "cutout-models")
+                .map(|entry| {
+                    let id = format!("vision:{}", entry.name);
+                    let (fetched, unpacking) =
+                        downloading.get(&id).copied().unwrap_or((None, false));
+                    let spec = vision_spec(&id);
+                    ModelState {
+                        name: format!("{} · {}", entry.feature, entry.level.label()),
+                        note: format!(
+                            "{} · ~{} MB RAM · {} · sha256 {}… · {}/{}",
+                            entry.file,
+                            entry.ram_mb,
+                            entry.speed,
+                            entry.sha256.map_or("", |sha| &sha[..8.min(sha.len())]),
+                            t("settings.modelsFolder"),
+                            entry.folder,
+                        ),
+                        megabytes: entry.bytes as f32 / 1_000_000.0,
+                        accuracy: entry.quality,
+                        installed: spec.is_some_and(|spec| {
+                            concat_vision::models::installed(&dirs.data, spec.id)
+                        }),
+                        active: chosen.as_deref() == Some(entry.name.as_str()),
+                        fetched,
+                        unpacking,
+                        failure: failed.get(&id).cloned(),
+                        id,
+                    }
+                })
+                .collect();
+        }
         // With no voice model chosen, someone whose interface is in a
         // language other than English that the many-voices model reads
         // starts on it: the other models read English best.
@@ -1175,11 +1320,65 @@ impl SettingsPane {
         self.transcribers
             .iter_mut()
             .chain(self.voices.iter_mut())
+            .chain(self.vision.iter_mut())
             .find(|model| model.id == id)
     }
 
     /// Starts a download on a worker. Its reports come back as messages.
     fn download(&mut self, id: &str, studio: &Studio) {
+        if let Some(spec) = vision_spec(id) {
+            // Explicit click only: fetch with checksum verification,
+            // progress through the same ModelProgress messages.
+            let Some(model) = self.model_mut(id) else {
+                return;
+            };
+            if model.installed || model.fetched.is_some() {
+                return;
+            }
+            model.fetched = Some(0.0);
+            model.failure = None;
+            self.vision_cancel.store(false, Ordering::Relaxed);
+            let cancel = Arc::clone(&self.vision_cancel);
+            let id = id.to_owned();
+            let data = studio.host.dirs.data.clone();
+            spawn_long(
+                move || {
+                    let file = concat_vision::models::model_file(&data, spec.id);
+                    let result = (|| -> Result<(), Halt> {
+                        if let Some(parent) = file.parent() {
+                            std::fs::create_dir_all(parent)
+                                .map_err(|error| Halt::Failed(error.to_string()))?;
+                        }
+                        let partial = file.with_extension("part");
+                        let progress_id = id.clone();
+                        concat_host::models::fetch(
+                            spec.file,
+                            spec.upstream,
+                            &partial,
+                            spec.bytes,
+                            spec.sha256,
+                            &cancel,
+                            &mut |received, total| {
+                                let msg = SettingsMsg::ModelProgress {
+                                    id: progress_id.clone(),
+                                    fetched: received as f32 / 1_000_000.0,
+                                    total: (total > 0).then(|| total as f32 / 1_000_000.0),
+                                    unpacking: false,
+                                };
+                                on_ui(move |studio, _, _| studio.handle(Msg::Settings(msg)));
+                            },
+                        )?;
+                        std::fs::rename(&partial, &file)
+                            .map_err(|error| Halt::Failed(error.to_string()))
+                    })();
+                    (id, result)
+                },
+                |studio, _, _, (id, result)| {
+                    studio.handle(Msg::Settings(SettingsMsg::ModelFinished { id, result }));
+                },
+            );
+            return;
+        }
         let transcriber = self.is_transcriber(id);
         let Some(model) = self.model_mut(id) else {
             return;
@@ -1227,6 +1426,11 @@ impl SettingsPane {
         self.voices.iter().map(ModelState::row).collect()
     }
 
+    /// The vision model list's rows.
+    pub fn vision_rows(&self) -> Vec<ModelData> {
+        self.vision.iter().map(ModelState::row).collect()
+    }
+
     /// The sheet as Slint shows it.
     pub fn data(&self, studio: &Studio) -> SettingsData {
         let (listen, token) = Self::server_applied(studio);
@@ -1257,6 +1461,7 @@ impl SettingsPane {
                     .collect::<Vec<_>>(),
             ))),
             capturing: self.capturing.clone().unwrap_or_default().into(),
+            shortcut_warning: self.conflict_warning.as_str().into(),
             language: self.language as i32,
             log_level: LOG_LEVELS
                 .iter()
@@ -1267,6 +1472,10 @@ impl SettingsPane {
             playhead_snap: studio.prefs.playhead_snaps(),
             playhead_step: studio.prefs.playhead_step().index() as i32,
             proxies: studio.prefs.scrub_copies(),
+            performance: studio.prefs.performance_mode().index() as i32,
+            proxy_resolution: studio.prefs.proxy_resolution().index() as i32,
+            proxy_import: studio.prefs.proxy_import_mode().index() as i32,
+            proxy_only_large: studio.prefs.proxy_only_large(),
             remember_layout: studio.prefs.remembers_layout(),
             gpu: !studio.prefs.draws_in_software(),
             gpu_switchable: cfg!(any(windows, target_os = "linux", target_os = "macos")),

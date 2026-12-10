@@ -331,6 +331,82 @@ pub enum SceneSensitivity {
     High,
 }
 
+/// The monitor's playback quality, as its picker offers it: Full,
+/// Half and Quarter composite that fraction of the output, and
+/// Adaptive starts at Half and moves between the three by how frames
+/// actually arrive (see the monitor pane's controller). Half until
+/// chosen, as the monitor has always started; the choice is remembered
+/// here so it - Adaptive above all - survives a restart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaybackQuality {
+    Full,
+    #[default]
+    Half,
+    Quarter,
+    Adaptive,
+}
+
+impl PlaybackQuality {
+    /// Every choice, in the picker's order: its index is the row.
+    pub const ALL: [PlaybackQuality; 4] = [
+        PlaybackQuality::Full,
+        PlaybackQuality::Half,
+        PlaybackQuality::Quarter,
+        PlaybackQuality::Adaptive,
+    ];
+
+    /// The picker row this choice sits on.
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|choice| *choice == self)
+            .unwrap_or(1)
+    }
+
+    /// The choice on picker row `index`; `None` for a row there is not.
+    pub fn at(index: usize) -> Option<PlaybackQuality> {
+        Self::ALL.get(index).copied()
+    }
+}
+
+/// What importing a video does about its proxy: make one without
+/// asking, never make one, or ask once for the batch just imported,
+/// with the resolution and this choice itself on the question. Ask
+/// until chosen, so a first import explains itself instead of quietly
+/// writing copies; a proxy already on disk is played from either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyImportMode {
+    Always,
+    Never,
+    #[default]
+    Ask,
+}
+
+impl ProxyImportMode {
+    /// Every choice, in the order Settings and the import question
+    /// list them.
+    pub const ALL: [ProxyImportMode; 3] = [
+        ProxyImportMode::Always,
+        ProxyImportMode::Never,
+        ProxyImportMode::Ask,
+    ];
+
+    /// The row this choice sits on in a picker.
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|choice| *choice == self)
+            .unwrap_or(2)
+    }
+
+    /// The choice on picker row `index`; `None` for a row there is not.
+    pub fn at(index: usize) -> Option<ProxyImportMode> {
+        Self::ALL.get(index).copied()
+    }
+}
+
 /// Remembered preferences.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -369,6 +445,10 @@ pub struct Preferences {
     pub caption_look: Option<String>,
     /// The chosen speech model id.
     pub tts_model: Option<String>,
+    /// The chosen vision (cutout/enhance) model name, from Settings > AI models.
+    pub vision_model: Option<String>,
+    /// The chosen AI model size level: "small", "medium" or "large".
+    pub ai_model_level: Option<String>,
     /// The chosen voice id.
     pub tts_voice: Option<i32>,
     /// The interface's locale code ("de", "pt-BR", ...); absent is English.
@@ -406,14 +486,38 @@ pub struct Preferences {
     /// Scrub copies: every video gets a small copy written in the
     /// background, every frame of it a keyframe, which a scrub reads so the
     /// picture keeps up with the hand, and playback at Half and Quarter
-    /// too; see concat_host::proxy. `None` is on: the copy is a 540p
-    /// software encode of about 48 MB a minute.
+    /// too; see concat_host::proxy. `None` is on: the copy is written at
+    /// [`Preferences::proxy_resolution`], 720p until chosen.
     ///
     /// Stored as `scrubCopies`. It was `proxies`, off by default when a
     /// proxy was a full re-encode of every file larger than HD and helped
     /// playback only; the `false` saved under that name was that default,
     /// not anyone's choice, so it is left behind with the old name.
     pub scrub_copies: Option<bool>,
+    /// The monitor picker's playback quality; see [`PlaybackQuality`].
+    /// `None` is Half. Read it through [`Preferences::playback_quality`].
+    pub playback_quality: Option<PlaybackQuality>,
+    /// The short side proxies are written at; see
+    /// `concat_host::proxy::ProxyResolution`. `None` is 720. Changing
+    /// it writes new copies at the new size - the size is in a copy's
+    /// name - and the old ones are swept with the cache. Read it
+    /// through [`Preferences::proxy_resolution`].
+    pub proxy_resolution: Option<concat_host::proxy::ProxyResolution>,
+    /// What importing a video does about its proxy; see
+    /// [`ProxyImportMode`]. `None` is Ask. Read it through
+    /// [`Preferences::proxy_import_mode`].
+    pub proxy_import_mode: Option<ProxyImportMode>,
+    /// Only videos larger than 1080p get a proxy made or asked about
+    /// on import; smaller ones are left to play as they are. Off until
+    /// chosen: a scrub's seek costs as much on an HD file as on a 4K
+    /// one. A proxy asked for by hand from a card's menu is made
+    /// either way. Read it through [`Preferences::proxy_only_large`].
+    pub proxy_only_large: Option<bool>,
+    /// How much memory and background work smoothness may spend:
+    /// Smooth (default), Balanced or Eco; see
+    /// `concat_host::performance`. Read it through
+    /// [`Preferences::performance_mode`].
+    pub performance_mode: Option<concat_host::performance::PerformanceMode>,
     /// Drawing in software: the window and the compositor on the
     /// platform's software rasteriser (WARP, lavapipe) instead of the GPU,
     /// as the person chose in Settings > General or with `concat
@@ -493,6 +597,9 @@ pub struct Preferences {
     /// `None` is Medium; read it through
     /// [`Preferences::scene_sensitivity`].
     pub scene_sensitivity: Option<SceneSensitivity>,
+    /// The waveform's amplitude zoom on the timeline (1, 2 or 4).
+    /// `None` is 1; read it through [`Preferences::waveform_zoom`].
+    pub waveform_zoom: Option<f32>,
     /// What this run knows of the file; see [`OnDisk`].
     #[serde(skip)]
     disk: OnDisk,
@@ -600,9 +707,40 @@ impl Preferences {
         self.scene_sensitivity.unwrap_or_default()
     }
 
+    /// The waveform's amplitude zoom; see `waveform_zoom`.
+    pub fn waveform_zoom(&self) -> f32 {
+        self.waveform_zoom.unwrap_or(1.0).clamp(1.0, 4.0)
+    }
+
     /// Whether videos get scrub copies; see `scrub_copies`.
     pub fn scrub_copies(&self) -> bool {
         self.scrub_copies.unwrap_or(true)
+    }
+
+    /// The monitor's playback quality; see `playback_quality`.
+    pub fn playback_quality(&self) -> PlaybackQuality {
+        self.playback_quality.unwrap_or_default()
+    }
+
+    /// The short side proxies are written at; see `proxy_resolution`.
+    pub fn proxy_resolution(&self) -> concat_host::proxy::ProxyResolution {
+        self.proxy_resolution.unwrap_or_default()
+    }
+
+    /// What importing does about proxies; see `proxy_import_mode`.
+    pub fn proxy_import_mode(&self) -> ProxyImportMode {
+        self.proxy_import_mode.unwrap_or_default()
+    }
+
+    /// The performance mode; Smooth until chosen.
+    pub fn performance_mode(&self) -> concat_host::performance::PerformanceMode {
+        self.performance_mode.unwrap_or_default()
+    }
+
+    /// Whether only videos larger than 1080p get proxies on import;
+    /// see `proxy_only_large`.
+    pub fn proxy_only_large(&self) -> bool {
+        self.proxy_only_large.unwrap_or(false)
     }
 
     /// Which of `names` — the theme's accents, in its order — the remembered
@@ -1060,6 +1198,64 @@ mod tests {
             assert_eq!(PlayheadStep::at(step.index()), Some(step));
         }
         assert_eq!(PlayheadStep::at(PlayheadStep::ALL.len()), None);
+    }
+
+    /// Playback quality is Half until the monitor picker chooses, and
+    /// Adaptive - the choice a restart must not lose - is written as
+    /// `playbackQuality` and read back, every choice of them.
+    #[test]
+    fn playback_quality_is_half_until_chosen_and_adaptive_is_kept() {
+        let untouched: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(untouched.playback_quality(), PlaybackQuality::Half);
+        for chosen in PlaybackQuality::ALL {
+            let prefs = Preferences {
+                playback_quality: Some(chosen),
+                ..Preferences::default()
+            };
+            let text = serde_json::to_string(&prefs).unwrap();
+            let back: Preferences = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.playback_quality(), chosen, "{text}");
+            assert_eq!(PlaybackQuality::at(chosen.index()), Some(chosen));
+        }
+        let adaptive = Preferences {
+            playback_quality: Some(PlaybackQuality::Adaptive),
+            ..Preferences::default()
+        };
+        let text = serde_json::to_string(&adaptive).unwrap();
+        assert!(text.contains(r#""playbackQuality":"adaptive""#), "{text}");
+        assert_eq!(PlaybackQuality::Adaptive.index(), 3);
+        assert_eq!(PlaybackQuality::at(4), None);
+    }
+
+    /// Proxies are 720p, asked about on import, and not only for large
+    /// files, until Settings or the import question chooses otherwise;
+    /// each choice is written and read back.
+    #[test]
+    fn proxy_choices_are_720_ask_and_every_size_until_chosen() {
+        use concat_host::proxy::ProxyResolution;
+        let untouched: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(untouched.proxy_resolution(), ProxyResolution::P720);
+        assert_eq!(untouched.proxy_import_mode(), ProxyImportMode::Ask);
+        assert!(!untouched.proxy_only_large());
+
+        let chosen = Preferences {
+            proxy_resolution: Some(ProxyResolution::P480),
+            proxy_import_mode: Some(ProxyImportMode::Always),
+            proxy_only_large: Some(true),
+            ..Preferences::default()
+        };
+        let text = serde_json::to_string(&chosen).unwrap();
+        assert!(text.contains(r#""proxyResolution":"p480""#), "{text}");
+        assert!(text.contains(r#""proxyImportMode":"always""#), "{text}");
+        assert!(text.contains(r#""proxyOnlyLarge":true"#), "{text}");
+        let back: Preferences = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.proxy_resolution(), ProxyResolution::P480);
+        assert_eq!(back.proxy_import_mode(), ProxyImportMode::Always);
+        assert!(back.proxy_only_large());
+        for mode in ProxyImportMode::ALL {
+            assert_eq!(ProxyImportMode::at(mode.index()), Some(mode));
+        }
+        assert_eq!(ProxyImportMode::at(3), None);
     }
 
     /// Split by scenes is Medium until the clip menu chooses, and

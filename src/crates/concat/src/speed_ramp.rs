@@ -50,7 +50,7 @@ pub struct SpeedPreset {
 }
 
 /// The ready-made curves, in the order the tab lists them.
-pub const SPEED_PRESETS: [SpeedPreset; 6] = [
+pub const SPEED_PRESETS: [SpeedPreset; 10] = [
     SpeedPreset {
         id: "montage",
         points: &[(0.0, 1.0), (0.25, 3.0), (0.5, 0.5), (0.75, 3.0), (1.0, 1.0)],
@@ -72,6 +72,22 @@ pub const SPEED_PRESETS: [SpeedPreset; 6] = [
         points: &[(0.0, 8.0), (0.25, 4.0), (0.5, 1.0), (1.0, 1.0)],
     },
     SpeedPreset {
+        id: "slow-mo",
+        points: &[(0.0, 1.0), (0.2, 0.25), (0.8, 0.25), (1.0, 1.0)],
+    },
+    SpeedPreset {
+        id: "ramp-up",
+        points: &[(0.0, 0.5), (0.5, 1.0), (1.0, 4.0)],
+    },
+    SpeedPreset {
+        id: "ramp-down",
+        points: &[(0.0, 4.0), (0.5, 1.0), (1.0, 0.5)],
+    },
+    SpeedPreset {
+        id: "pulse",
+        points: &[(0.0, 1.0), (0.25, 2.5), (0.5, 1.0), (0.75, 2.5), (1.0, 1.0)],
+    },
+    SpeedPreset {
         id: "flash-out",
         points: &[(0.0, 1.0), (0.5, 1.0), (0.75, 4.0), (1.0, 8.0)],
     },
@@ -86,6 +102,10 @@ fn preset_label(id: &str) -> String {
         "jump-cut" => t("speedRamp.jumpCut"),
         "flash-in" => t("speedRamp.flashIn"),
         "flash-out" => t("speedRamp.flashOut"),
+        "slow-mo" => t("speedRamp.slowMo"),
+        "ramp-up" => t("speedRamp.rampUp"),
+        "ramp-down" => t("speedRamp.rampDown"),
+        "pulse" => t("speedRamp.pulse"),
         other => other.to_owned(),
     }
 }

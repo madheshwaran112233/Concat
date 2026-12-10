@@ -92,6 +92,11 @@ pub enum SoundsMsg {
     Fetching(String, f32),
     /// A Concat sound's download is done.
     Fetched(String, Result<PathBuf, Halt>),
+    /// "Add synthesized SFX & music": the procedural library written
+    /// into Mine, on a worker.
+    GenerateSynth,
+    /// The synthesized library's worker is done: how many were added.
+    SynthDone(Result<usize, String>),
 }
 
 /// The page's state.
@@ -253,6 +258,27 @@ impl SoundsPane {
                     studio.notify(&tf("sounds.addedMany", &[&added]), false);
                 }
             }
+            SoundsMsg::GenerateSynth => {
+                let dir = self.library.dir.clone();
+                crate::host::spawn_long(
+                    move || {
+                        let mut library = Library::at(dir);
+                        concat_host::synth::ensure_library(&mut library)
+                    },
+                    |studio, _, _, result| {
+                        studio.handle(Msg::Sounds(SoundsMsg::SynthDone(result)));
+                    },
+                );
+            }
+            SoundsMsg::SynthDone(result) => {
+                // Read the shelf back: the worker wrote the index.
+                self.library = Library::at(self.library.dir.clone());
+                match result {
+                    Ok(0) => studio.notify(&t("sounds.synthAlready"), false),
+                    Ok(added) => studio.notify(&tf("sounds.synthAdded", &[&added]), false),
+                    Err(error) => studio.notify(&tf("sounds.synthFailed", &[&error]), true),
+                }
+            }
             SoundsMsg::Preview(card) => {
                 if let Some((name, path)) = self.file_of(&card) {
                     studio.preview_file(&card, &name, &path);
@@ -398,7 +424,7 @@ impl SoundsPane {
                     id: card.into(),
                     name: sound.name.as_str().into(),
                     duration: sound.duration as f32,
-                    detail: SharedString::new(),
+                    detail: category_label(&sound.category).into(),
                     removable: true,
                     ready: true,
                     progress: -1.0,
