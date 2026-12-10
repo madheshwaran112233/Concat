@@ -62,10 +62,19 @@ impl Studio {
         doc_view::frame_size(self.doc())
     }
 
-    /// The monitor's quality tier for the sequence showing: 0 full, 1 half,
-    /// 2 quarter; see `MonitorPane::quality_of`.
+    /// The monitor's quality picker for the sequence showing: 0 full,
+    /// 1 half, 2 quarter, 3 adaptive; see `MonitorPane::quality_of`.
+    /// A timeline not chosen for yet shows the remembered choice.
     pub fn quality_of(&self) -> usize {
-        self.monitor.quality_of(self.doc())
+        self.monitor
+            .quality_of(self.doc(), self.prefs.playback_quality().index())
+    }
+
+    /// "Adaptive \u{b7} Half" while Adaptive is picked, so the tier in
+    /// effect shows beside the picker; empty otherwise.
+    pub fn quality_label(&self) -> String {
+        self.monitor
+            .quality_label(self.doc(), self.prefs.playback_quality().index())
     }
 
     /// The track a row index names. Rows count from the top of the panel and
@@ -171,6 +180,62 @@ impl Studio {
                     crate::panes::settings::SettingsMsg::ServerApply { stop_jobs: true },
                 ));
             }
+            Some(Confirm::CreateProxies {
+                media,
+                resolution,
+                remember,
+                only_large,
+            }) => {
+                self.remember_proxy_choice(resolution, remember, only_large);
+                // Yes for this batch, whatever remembering says about
+                // the next one; the larger-than-1080p line still
+                // holds for the files it was set for.
+                for id in &media {
+                    let large = self
+                        .proxy_facts(id)
+                        .is_some_and(|(_, width, height, _, _)| {
+                            concat_host::proxy::larger_than_1080p(width, height)
+                        });
+                    if !only_large || large {
+                        self.create_proxy(id, false);
+                    }
+                }
+            }
+            Some(Confirm::RemoveSilences {
+                items,
+                timeline,
+                threshold_db,
+                min_seconds,
+                padding_seconds,
+            }) => {
+                self.remove_silences(
+                    &items,
+                    timeline,
+                    concat_media::silence::SilenceOptions {
+                        threshold_db,
+                        min_seconds: f64::from(min_seconds),
+                        padding_seconds: f64::from(padding_seconds),
+                    },
+                );
+            }
+            Some(Confirm::DeleteTemplate { path, name }) => {
+                match concat_host::templates::delete(&self.host.dirs.config, &path) {
+                    Ok(()) => {
+                        self.saved_templates = concat_host::templates::list(&self.host.dirs.config);
+                        self.template_posters.borrow_mut().remove(&path);
+                        self.notify(&tf("studio.deletedTemplate", &[&name]), false);
+                    }
+                    Err(error) => self.notify(&error, true),
+                }
+            }
+            Some(Confirm::RestoreVersion { versions, choice }) => {
+                if let Some(version) = versions.get(choice).cloned() {
+                    self.restore_version(version);
+                }
+            }
+            Some(Confirm::RecoverProject { path, .. }) => {
+                self.recover_project(&path);
+            }
             Some(Confirm::QuitWithoutSaving { .. }) => {
                 crate::closing("by Quit without saving");
                 log::warn!(
@@ -181,6 +246,77 @@ impl Studio {
                 slint::quit_event_loop().ok();
             }
             None => {}
+        }
+    }
+
+    /// The confirmation sheet backed out of. For the proxy question
+    /// that is a no for this batch, but the choices on the sheet -
+    /// resolution, Always/Never/Ask, larger-than-1080p - are still
+    /// the person's and are remembered; every other sheet simply
+    /// closes.
+    pub fn confirm_dismissed(&mut self) {
+        if let Some(Confirm::CreateProxies {
+            resolution,
+            remember,
+            only_large,
+            ..
+        }) = self.confirm.take()
+        {
+            self.remember_proxy_choice(resolution, remember, only_large);
+        }
+    }
+
+    /// The proxy question's choices, kept: resolution, import mode
+    /// and the larger-than-1080p line, in preferences and in effect
+    /// for the files already here.
+    fn remember_proxy_choice(
+        &mut self,
+        resolution: concat_host::proxy::ProxyResolution,
+        remember: crate::prefs::ProxyImportMode,
+        only_large: bool,
+    ) {
+        self.prefs.proxy_resolution = Some(resolution);
+        self.prefs.proxy_import_mode = Some(remember);
+        self.prefs.proxy_only_large = Some(only_large);
+        self.prefs.save(&self.host.dirs);
+        self.proxies_changed();
+    }
+
+    /// A pick on the proxy question's sheet: resolution row,
+    /// remember row, or the larger-than-1080p switch.
+    /// A version picked on the history sheet.
+    pub fn confirm_version_chosen(&mut self, index: i32) {
+        if let Some(Confirm::RestoreVersion { versions, choice }) = &mut self.confirm
+            && let Ok(index) = usize::try_from(index)
+            && index < versions.len()
+        {
+            *choice = index;
+        }
+    }
+
+    pub fn confirm_proxy_resolution(&mut self, index: i32) {
+        if let Some(Confirm::CreateProxies { resolution, .. }) = &mut self.confirm
+            && let Some(chosen) = usize::try_from(index)
+                .ok()
+                .and_then(concat_host::proxy::ProxyResolution::at)
+        {
+            *resolution = chosen;
+        }
+    }
+
+    pub fn confirm_proxy_remember(&mut self, index: i32) {
+        if let Some(Confirm::CreateProxies { remember, .. }) = &mut self.confirm
+            && let Some(chosen) = usize::try_from(index)
+                .ok()
+                .and_then(crate::prefs::ProxyImportMode::at)
+        {
+            *remember = chosen;
+        }
+    }
+
+    pub fn confirm_proxy_only_large(&mut self, on: bool) {
+        if let Some(Confirm::CreateProxies { only_large, .. }) = &mut self.confirm {
+            *only_large = on;
         }
     }
 
@@ -248,6 +384,112 @@ impl Studio {
                 cancel: t("settings.restartLater").into(),
                 calm: true,
                 glyph: crate::ui::Glyph::Reset,
+                ..Default::default()
+            },
+            Confirm::CreateProxies {
+                media,
+                resolution,
+                remember,
+                only_large,
+            } => crate::ui::ConfirmData {
+                open: true,
+                title: t("mediaBin.createProxiesTitle").into(),
+                message: match media.len() {
+                    1 => t("mediaBin.createProxiesOne"),
+                    many => tf("mediaBin.createProxiesMany", &[&many]),
+                }
+                .into(),
+                action: t("mediaBin.createProxies").into(),
+                cancel: t("mediaBin.notNow").into(),
+                calm: true,
+                glyph: crate::ui::Glyph::Film,
+                proxy_prompt: true,
+                proxy_resolution: resolution.index() as i32,
+                proxy_remember: remember.index() as i32,
+                proxy_only_large: *only_large,
+                ..Default::default()
+            },
+            Confirm::RemoveSilences {
+                items,
+                timeline,
+                threshold_db,
+                min_seconds,
+                padding_seconds,
+            } => {
+                let found = self.silence_found(
+                    items,
+                    *timeline,
+                    concat_media::silence::SilenceOptions {
+                        threshold_db: *threshold_db,
+                        min_seconds: f64::from(*min_seconds),
+                        padding_seconds: f64::from(*padding_seconds),
+                    },
+                );
+                let total: f64 = found.ranges.iter().map(|(start, end)| end - start).sum();
+                crate::ui::ConfirmData {
+                    open: true,
+                    title: if *timeline {
+                        t("studio.silenceTimelineTitle")
+                    } else {
+                        t("studio.silenceTitle")
+                    }
+                    .into(),
+                    message: if !found.ready {
+                        t("studio.silenceNotReady")
+                    } else if found.ranges.is_empty() {
+                        t("studio.silenceNone")
+                    } else {
+                        tf(
+                            "studio.silencePreview",
+                            &[&found.ranges.len(), &format!("{total:.1}")],
+                        )
+                    }
+                    .into(),
+                    action: t("studio.silenceRemove").into(),
+                    calm: true,
+                    glyph: crate::ui::Glyph::Waveform,
+                    silence_prompt: true,
+                    silence_threshold: *threshold_db,
+                    silence_min: *min_seconds,
+                    silence_padding: *padding_seconds,
+                    action_disabled: !found.ready || found.ranges.is_empty(),
+                    ..Default::default()
+                }
+            }
+            Confirm::DeleteTemplate { name, .. } => crate::ui::ConfirmData {
+                open: true,
+                title: t("mediaPane.deleteTemplateTitle").into(),
+                message: tf("mediaPane.deleteTemplateMessage", &[name]).into(),
+                action: t("common.delete").into(),
+                ..Default::default()
+            },
+            Confirm::RestoreVersion { versions, choice } => crate::ui::ConfirmData {
+                open: true,
+                title: t("studio.projectHistory").into(),
+                message: t("studio.restoreVersionMessage").into(),
+                action: t("studio.restoreVersion").into(),
+                calm: true,
+                glyph: crate::ui::Glyph::Reset,
+                versions: slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(
+                    versions
+                        .iter()
+                        .map(|version| {
+                            slint::SharedString::from(super::project_files::version_label(version))
+                        })
+                        .collect::<Vec<_>>(),
+                ))),
+                version_choice: *choice as i32,
+                ..Default::default()
+            },
+            Confirm::RecoverProject { name, .. } => crate::ui::ConfirmData {
+                open: true,
+                title: t("studio.recoverTitle").into(),
+                message: tf("studio.recoverMessage", &[name]).into(),
+                action: t("studio.recoverOpen").into(),
+                cancel: t("studio.recoverDismiss").into(),
+                calm: true,
+                glyph: crate::ui::Glyph::Reset,
+                ..Default::default()
             },
             Confirm::StopServerJobs { jobs } => crate::ui::ConfirmData {
                 open: true,
@@ -358,6 +600,10 @@ impl Studio {
             return 0.0;
         }
         let mut targets = vec![0.0, self.playhead];
+        // Markers and beats pull a dragged clip too, as they pull a trim;
+        // captions are items, so their edges are already below.
+        targets.extend(self.marker_times());
+        targets.extend(self.timeline_beats().into_iter().map(|beat| beat as f32));
         let moving: Vec<ItemId> = moving.iter().filter_map(|id| doc_view::parse(id)).collect();
         for (id, item) in doc_view::items(self.doc()) {
             if moving.contains(&id) {
@@ -403,6 +649,7 @@ impl Studio {
             std::iter::once(0.0)
                 .chain(edges)
                 .chain(beats)
+                .chain(self.marker_times())
                 .chain(self.key_marks()),
             self.prefs
                 .playhead_step()
@@ -436,6 +683,10 @@ impl Studio {
         // The song's beats, so a cut lands on the beat.
         for beat in self.timeline_beats() {
             consider(beat as f32);
+        }
+        // Markers, and caption edges (captions are items, above).
+        for marker in self.marker_times() {
+            consider(marker);
         }
         best
     }
@@ -679,6 +930,7 @@ impl Studio {
         // worker happens to pick it up.
         let pending = session.prepare_save(None);
         let path = pending.folder.to_string_lossy().into_owned();
+        let history_path = path.clone();
         self.dirty = false;
         let name = self.project_name.clone();
         let began = std::time::Instant::now();
@@ -686,33 +938,53 @@ impl Studio {
             path,
             announce,
             move || concat_host::session::write_save(&pending),
-            move |studio, _, _, result, announce| match result {
-                Ok(_) if announce => {
-                    log::info!(
-                        "project: saved {name} in {}",
+            move |studio, _, _, result, announce| {
+                // A kept version every few minutes of autosaving, and
+                // on every announced save: history without a copy per
+                // keystroke. Identical bytes dedupe in the snapshot.
+                if result.is_ok()
+                    && (announce
+                        || studio
+                            .last_version
+                            .is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(300)))
+                {
+                    studio.last_version = Some(std::time::Instant::now());
+                    let label = if announce { "save" } else { "autosave" };
+                    if let Err(error) = concat_host::project_history::snapshot(
+                        std::path::Path::new(&history_path),
+                        label,
+                    ) {
+                        log::warn!("project: keeping a version failed: {error}");
+                    }
+                }
+                match result {
+                    Ok(_) if announce => {
+                        log::info!(
+                            "project: saved {name} in {}",
+                            concat_log::span(began.elapsed())
+                        );
+                        studio.notify(&t("studio.projectSaved"), false);
+                    }
+                    Ok(_) => log::debug!(
+                        "project: autosaved {name} in {}",
                         concat_log::span(began.elapsed())
-                    );
-                    studio.notify(&t("studio.projectSaved"), false);
-                }
-                Ok(_) => log::debug!(
-                    "project: autosaved {name} in {}",
-                    concat_log::span(began.elapsed())
-                ),
-                // The project stays marked as changed, so the next edit's
-                // autosave and the next Save both try again.
-                Err(error) if announce => {
-                    log::error!(
-                        "project: saving {name} failed: {error}; it stays marked unsaved and the next edit or Save tries again"
-                    );
-                    studio.dirty = true;
-                    studio.notify(&tf("studio.couldNotSave", &[&error]), true);
-                }
-                Err(error) => {
-                    log::warn!(
-                        "project: autosaving {name} failed: {error}; it stays marked unsaved and the next edit or Save tries again"
-                    );
-                    studio.dirty = true;
-                    studio.notify(&tf("studio.couldNotSave", &[&error]), true);
+                    ),
+                    // The project stays marked as changed, so the next edit's
+                    // autosave and the next Save both try again.
+                    Err(error) if announce => {
+                        log::error!(
+                            "project: saving {name} failed: {error}; it stays marked unsaved and the next edit or Save tries again"
+                        );
+                        studio.dirty = true;
+                        studio.notify(&tf("studio.couldNotSave", &[&error]), true);
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "project: autosaving {name} failed: {error}; it stays marked unsaved and the next edit or Save tries again"
+                        );
+                        studio.dirty = true;
+                        studio.notify(&tf("studio.couldNotSave", &[&error]), true);
+                    }
                 }
             },
             |studio, app, _| studio.publish_status(app),
@@ -729,7 +1001,11 @@ impl Studio {
         let Some(session) = self.session.as_ref() else {
             return;
         };
-        let specs = audio_specs(&session.flattened_clips());
+        let mut clips = session.flattened_clips();
+        if let Some((cached, file)) = self.render_cache_current() {
+            clips = concat_host::render_cache::substitute(clips, &cached, &file);
+        }
+        let specs = audio_specs(&clips);
         self.host
             .playback
             .set_clips(std::path::PathBuf::from(session.path()), specs);

@@ -63,6 +63,7 @@ fn colour_of_showing(doc: &Doc) -> model::ColorSpace {
     })
 }
 
+mod audio_tools;
 mod backdrop;
 mod beats;
 mod consolidate;
@@ -72,6 +73,7 @@ mod masks;
 use masking::{MaskFrame, MaskGrip};
 mod bin;
 mod chains;
+mod colour_ai;
 #[cfg(test)]
 mod copy_tests;
 mod edit;
@@ -92,6 +94,7 @@ mod speech;
 mod speed_curve_tests;
 mod stage;
 mod text;
+mod timeline_tools;
 mod toast;
 mod user_media;
 pub use toast::ToastState;
@@ -854,6 +857,7 @@ pub struct Models {
     pub voice_styles: Rc<VecModel<crate::ui::VoiceCardData>>,
     pub transcribers: Rc<VecModel<ModelData>>,
     pub voices: Rc<VecModel<ModelData>>,
+    pub vision_models: Rc<VecModel<ModelData>>,
     /// The Version page's releases, and beside each its day or that it
     /// is this one.
     pub versions: Rc<VecModel<SharedString>>,
@@ -943,6 +947,7 @@ impl Models {
             voice_styles: Rc::new(VecModel::default()),
             transcribers: Rc::new(VecModel::default()),
             voices: Rc::new(VecModel::default()),
+            vision_models: Rc::new(VecModel::default()),
             versions: Rc::new(VecModel::default()),
             version_details: Rc::new(VecModel::default()),
             seats: Rc::new(VecModel::default()),
@@ -1068,8 +1073,15 @@ pub struct Studio {
     /// Unsaved changes, and the timer that writes them.
     dirty: bool,
     autosave: slint::Timer,
+    /// When the last history snapshot was taken, for throttling the
+    /// autosave's versions to one every few minutes.
+    last_version: Option<std::time::Instant>,
     /// The user's saved template bundles, loaded at startup and after saves.
     saved_templates: Vec<concat_host::templates::TemplateInfo>,
+    /// The Templates page's search, narrowing the cards by name.
+    pub template_query: String,
+    /// Poster art by bundle path, decoded once.
+    template_posters: std::cell::RefCell<HashMap<String, slint::Image>>,
 
     // ── the bin ──
     pub media: crate::panes::media_bin::MediaBin,
@@ -1099,6 +1111,11 @@ pub struct Studio {
     /// Media whose proxy has been seen to, this project: `proxy::ensure`
     /// costs two stats of the file, and once is enough.
     proxied: HashSet<String>,
+    /// Media whose proxy this sitting must not use or remake: turned
+    /// off from the card's menu, or deleted from it. The copy may
+    /// still be on disk; playback reads the original until the card
+    /// says otherwise. A sitting's choice, not the document's.
+    proxy_disabled: HashSet<String>,
     window_pending: HashSet<String>,
     /// Envelopes, keyed by the things they are computed from. A move
     /// changes none of them, and a publish happens on every frame of one.
@@ -1222,6 +1239,16 @@ pub struct Studio {
         u32,
         std::sync::Arc<Vec<concat_export::ExportClip>>,
     )>,
+    /// The render cache's sidecar, loaded for the open project.
+    render_cache: Option<concat_host::render_cache::CachedRange>,
+    /// The project path the render cache was loaded for.
+    render_cache_for: String,
+    /// The revision the render cache's hash was last checked at.
+    render_cache_checked: u64,
+    /// Whether the render cache still matches the document.
+    render_cache_valid: bool,
+    /// A render-cache render is under way.
+    render_cache_job: bool,
     /// A run painting the titles the monitor is missing is under way; see
     /// `Studio::paint_titles`.
     titles_painting: bool,
@@ -1359,6 +1386,11 @@ pub struct Studio {
     pub picking: Option<ColourPick>,
     /// The mask analyses running, by media id, and how far each has got.
     cutout_jobs: HashMap<String, (bool, f32)>,
+    /// Auto-reframe's knobs: 0 = 9:16, 1 = 1:1, 2 = 4:5, the manual
+    /// nudge as frame shares, and whether an analysis is running.
+    pub reframe_aspect: i32,
+    pub reframe_manual: (f32, f32),
+    pub reframe_running: bool,
     /// The stabilization analyses running, by media id, and how far each
     /// has got. One at a time, like the masks.
     stabilize_jobs: HashMap<String, f32>,
@@ -2041,6 +2073,14 @@ fn command_kind(command: &Command) -> &'static str {
         Command::MoveClips { .. } => "Move",
         Command::MoveClipsToNewTrack { .. } => "Move to a new lane",
         Command::TrimClip { .. } => "Trim",
+        Command::TrimModeClip { mode, .. } => match mode {
+            concat_doc::commands::TrimMode::Slip => "Slip",
+            concat_doc::commands::TrimMode::Slide => "Slide",
+            concat_doc::commands::TrimMode::Roll => "Roll",
+        },
+        Command::AddMarker { .. } => "Add marker",
+        Command::UpdateMarker { .. } => "Edit marker",
+        Command::RemoveMarker { .. } => "Remove marker",
         Command::SplitClips { .. } => "Split",
         Command::DuplicateClips { .. } => "Duplicate",
         Command::ReplaceClipMedia { .. } => "Replace clip's file",
@@ -2938,6 +2978,37 @@ pub enum Confirm {
     /// Applying a new address for the server, which restarts it and so
     /// stops the `jobs` scripts and apps have running.
     StopServerJobs { jobs: usize },
+    /// Create proxies for the videos just imported? Asked once for
+    /// the batch, with the resolution, whether to remember the
+    /// answer (Always, Never or keep asking) and the larger-than-
+    /// 1080p line on the sheet itself; see `ProxyImportMode`.
+    CreateProxies {
+        /// The imported media, by the id the panels hold.
+        media: Vec<String>,
+        resolution: concat_host::proxy::ProxyResolution,
+        remember: crate::prefs::ProxyImportMode,
+        only_large: bool,
+    },
+    /// Deleting a saved template bundle, asked about first.
+    DeleteTemplate { path: String, name: String },
+    /// Removing the silences from the named clips, or the timeline,
+    /// with the sheet's threshold, minimum and padding.
+    /// Restore a kept version from project history; `choice` is the
+    /// row picked on the sheet.
+    RestoreVersion {
+        versions: Vec<concat_host::project_history::Version>,
+        choice: usize,
+    },
+    /// The last run ended uncleanly with this project open: offer to
+    /// reopen it from its autosave.
+    RecoverProject { path: String, name: String },
+    RemoveSilences {
+        items: Vec<String>,
+        timeline: bool,
+        threshold_db: f32,
+        min_seconds: f32,
+        padding_seconds: f32,
+    },
 }
 
 /// One clip on the clipboard: the clip as it was when copied, the place
@@ -3065,7 +3136,10 @@ impl Studio {
             document: Document::default(),
             dirty: false,
             autosave: slint::Timer::default(),
+            last_version: None,
             saved_templates,
+            template_query: String::new(),
+            template_posters: std::cell::RefCell::new(HashMap::new()),
             media: crate::panes::media_bin::MediaBin::default(),
             peaks: HashMap::new(),
             beats: HashMap::new(),
@@ -3077,6 +3151,7 @@ impl Studio {
             art_failed: HashSet::new(),
             art_stamp: None,
             proxied: HashSet::new(),
+            proxy_disabled: HashSet::new(),
             window_pending: HashSet::new(),
             waves: RefCell::new(HashMap::new()),
             lanes: crate::panes::timeline::TimelinePane::default(),
@@ -3128,6 +3203,11 @@ impl Studio {
             audition: None,
             revision: 0,
             flat: None,
+            render_cache: None,
+            render_cache_for: String::new(),
+            render_cache_checked: u64::MAX,
+            render_cache_valid: false,
+            render_cache_job: false,
             titles_painting: false,
             titles_tried: None,
             commit_pending: false,
@@ -3174,6 +3254,9 @@ impl Studio {
             painting: true,
             picking: None,
             cutout_jobs: HashMap::new(),
+            reframe_aspect: 0,
+            reframe_manual: (0.0, 0.0),
+            reframe_running: false,
             stabilize_jobs: HashMap::new(),
             voice_jobs: HashMap::new(),
             voice_cancel: None,
@@ -3199,6 +3282,21 @@ impl Studio {
         studio.handle(crate::panes::Msg::Settings(
             crate::panes::settings::SettingsMsg::Restore,
         ));
+        // A marker left by a run that did not close cleanly, with a
+        // project open: offer its autosave before anything else. Our
+        // own marker replaces it either way, so the offer is made once.
+        if let Some(marker) = concat_host::project_history::unclean_run(&studio.host.dirs.config)
+            && std::path::Path::new(&marker.project).is_dir()
+        {
+            let name = concat_host::projects::open(&marker.project)
+                .map(|info| info.name)
+                .unwrap_or_else(|_| marker.project.clone());
+            studio.confirm = Some(Confirm::RecoverProject {
+                path: marker.project,
+                name,
+            });
+        }
+        concat_host::project_history::mark_running(&studio.host.dirs.config, "");
         // The effects shelf starts on "All", not whatever a stale default
         // would leave it on.
         studio.library[1].category = "All".to_owned();

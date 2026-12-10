@@ -49,6 +49,9 @@ impl Studio {
             }
             // ⇧⌫, from the key table; plain ⌫ comes in as its own callback.
             "ripple-delete" => self.ripple_delete_selected(),
+            "lift" => self.lift_selected(),
+            "extract" => self.extract_selected(),
+            "add-marker" => self.add_marker(""),
             // Copy takes the whole selection; see `copy_clips`.
             "copy" => self.copy_clips(None),
             "duplicate" | "mute" => {
@@ -221,6 +224,14 @@ impl Studio {
                 self.transition_selected = None;
                 self.inspector_jump = (self.inspector_jump.0 + 1, "Video", "Enhance");
             }
+            "copy-grade" => self.copy_grade(id),
+            "compare-grade" => self.compare_grade(id),
+            "colour-match" => self.colour_match_previous(id),
+            "track-subject" => self.track_subject(id),
+            "find-highlights" => self.find_highlights(id),
+            "auto-chapters" => self.auto_chapters(id),
+            "suggest-broll" => self.suggest_broll_markers(id),
+            "lip-sync-check" => self.lip_sync_check(id),
             "export-audio" => self.export_clip_audio(id),
             // One of the two ways, or back to the recording when that way
             // is the one already on; on the selection when the clip is in
@@ -248,6 +259,32 @@ impl Studio {
                 });
                 self.set_voice((!on).then_some(wanted));
             }
+            "remove-silences" => self.open_silence(id, false),
+            "remove-silences-timeline" => self.open_silence(id, true),
+            "remove-fillers" => self.remove_fillers(),
+            "duck-voice" => self.duck_under_voice(id),
+            "balance-levels" => self.balance_levels(id),
+            "preset-voice-enhancer" => self.apply_audio_preset(id, &["concat.voice-enhancer"]),
+            "preset-noise-removal" => self.apply_audio_preset(id, &["concat.noise-removal"]),
+            "preset-loudness-youtube" => self.apply_audio_preset(id, &["concat.loudness-youtube"]),
+            "preset-loudness-instagram" => {
+                self.apply_audio_preset(id, &["concat.loudness-instagram"])
+            }
+            "preset-loudness-tiktok" => self.apply_audio_preset(id, &["concat.loudness-tiktok"]),
+            "preset-eq-voice" => self.apply_audio_preset(id, &["concat.eq-voice"]),
+            "preset-eq-music" => self.apply_audio_preset(id, &["concat.eq-music"]),
+            "preset-compressor-voice" => self.apply_audio_preset(id, &["concat.compressor-voice"]),
+            "preset-compressor-music" => self.apply_audio_preset(id, &["concat.compressor-music"]),
+            "preset-reverb-vocal" => self.apply_audio_preset(id, &["concat.reverb-vocal"]),
+            "preset-mono" => self.apply_audio_preset(id, &["concat.mono-audio"]),
+            "preset-swap" => self.apply_audio_preset(id, &["concat.channel-swap"]),
+            "preset-widen" => self.apply_audio_preset(id, &["concat.stereo-widen"]),
+            "wave-zoom-1" => self.set_waveform_zoom(1.0),
+            "wave-zoom-2" => self.set_waveform_zoom(2.0),
+            "wave-zoom-4" => self.set_waveform_zoom(4.0),
+            "jump-cut-zoom" => self.jump_cut_zoom(id),
+            "render-cache" => self.render_cache_range(id),
+            "clear-render-cache" => self.clear_render_cache(),
             "detach" => self.detach_audio(id),
             "reattach" => {
                 self.apply(Command::ReattachAudio { item: item_id });
@@ -269,6 +306,33 @@ impl Studio {
             "lock" => self.toggle_lock(&clip.lane.to_string()),
             // A clip that is part of the selection takes the selection with
             // it: Delete on one of five selected clips means the five.
+            "lift" | "extract" => {
+                let whole =
+                    self.selection.len() > 1 && self.selection.iter().any(|held| held == id);
+                if whole {
+                    self.remove_selected(action == "extract");
+                } else {
+                    self.apply(Command::RemoveClips {
+                        items: vec![item_id],
+                        ripple: action == "extract",
+                    });
+                }
+                self.menu_target = None;
+            }
+            "slip-back" => self.trim_mode_step(id, "slip", -1.0),
+            "slip-forward" => self.trim_mode_step(id, "slip", 1.0),
+            "slide-back" => self.trim_mode_step(id, "slide", -1.0),
+            "slide-forward" => self.trim_mode_step(id, "slide", 1.0),
+            "roll-back" => self.trim_mode_step(id, "roll", -1.0),
+            "roll-forward" => self.trim_mode_step(id, "roll", 1.0),
+            "reverse" => self.reverse_clip(id),
+            "loop-clip" => self.loop_clip(id),
+            "keep-pitch" => self.toggle_keep_pitch(id),
+            "add-adjustment-layer" => {
+                self.place_adjustment_layer(&t("mediaPane.adjustmentLayer"));
+            }
+            "multicam-sync" => self.multicam_sync(),
+            "multicam-angle" => self.multicam_switch_angle(),
             "delete" | "ripple-delete" => {
                 let whole =
                     self.selection.len() > 1 && self.selection.iter().any(|held| held == id);

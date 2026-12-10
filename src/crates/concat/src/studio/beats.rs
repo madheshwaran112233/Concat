@@ -373,6 +373,53 @@ impl Studio {
         self.apply(Command::Batch { commands });
     }
 
+    /// Add markers from beats: the selected song's chosen beats become
+    /// named timeline markers (bars as bars), skipping any already
+    /// marked, in one undoable batch. They snap like any marker and
+    /// export as chapters.
+    pub(crate) fn markers_from_beats(&mut self) {
+        let Some((song, _)) = self.beats_media() else {
+            return;
+        };
+        let (placed, marks) = self.clip_beats(&song.item);
+        let marks = match marks {
+            BeatMarks::Zoom | BeatMarks::Unknown(_) => BeatMarks::Every,
+            marks => marks,
+        };
+        let chosen = chosen(&placed, &marks);
+        let Some(sequence) = doc_view::sequence(self.doc()) else {
+            return;
+        };
+        let sequence_id = doc_view::showing(self.doc());
+        let existing: Vec<f64> = sequence
+            .markers
+            .iter()
+            .filter_map(|entry| entry.known())
+            .map(|marker| marker.at.display_seconds())
+            .collect();
+        let planned = concat_host::creator_tools::beat_markers(&chosen, &existing, 0.05, 512);
+        let Some(sequence_id) = sequence_id else {
+            return;
+        };
+        if planned.is_empty() {
+            self.notify(&crate::i18n::t("beats.noMarkers"), false);
+            return;
+        }
+        let count = planned.len();
+        let commands = planned
+            .into_iter()
+            .map(|(at, name)| Command::AddMarker {
+                sequence: sequence_id,
+                at: doc_view::tick(at),
+                name,
+                color: None,
+            })
+            .collect();
+        self.flush_commit();
+        self.apply(Command::Batch { commands });
+        self.notify(&crate::i18n::tf("beats.markersAdded", &[&count]), false);
+    }
+
     /// Every beat of the timeline's clips whose files' beats are asked
     /// for, in timeline seconds: what a dragged edge, a split or the
     /// playhead snaps to beside the cuts, when the timeline snaps.

@@ -24,6 +24,129 @@ impl Studio {
         self.media = bin;
     }
 
+    /// Whether the card for `id` has its proxy turned off this sitting.
+    pub fn proxy_disabled(&self, id: &str) -> bool {
+        self.proxy_disabled.contains(id)
+    }
+
+    /// A proxy setting changed - resolution, import mode, the
+    /// larger-than-1080p line, or the scrub-copies switch: every file
+    /// is seen to again on the next art scan, at the new choice. A
+    /// copy at the old resolution is another name, so it is neither
+    /// read nor kept; the sweep takes it on the next open.
+    pub fn proxies_changed(&mut self) {
+        self.proxied.clear();
+        self.art_stamp = None;
+    }
+
+    /// The facts a proxy decision needs about one bin item, cloned
+    /// out of the document: path, size, range, HDR.
+    pub(super) fn proxy_facts(
+        &self,
+        id: &str,
+    ) -> Option<(String, u32, u32, Option<concat_media::ColorRange>, bool)> {
+        let item =
+            doc_view::parse::<MediaId>(id).and_then(|media| doc_view::media(self.doc(), media))?;
+        if item.kind != model::MediaKind::Video || item.placeholder {
+            return None;
+        }
+        let size = item.size?;
+        Some((
+            item.path.clone(),
+            size.width.get(),
+            size.height.get(),
+            item.range.as_ref().and_then(concat_export::engine_range),
+            matches!(item.color, model::ColorSpace::Hlg | model::ColorSpace::Pq),
+        ))
+    }
+
+    /// Makes (or remakes) the proxy of one bin item at the chosen
+    /// resolution, whatever the import mode says: asked for by hand
+    /// from the card, or answered yes on the import question. Turns
+    /// its use back on. Returns whether it has or will have one.
+    pub fn create_proxy(&mut self, id: &str, regenerate: bool) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let project = session.path().to_owned();
+        let Some((path, width, height, range, hdr)) = self.proxy_facts(id) else {
+            return false;
+        };
+        let resolution = self.prefs.proxy_resolution();
+        if regenerate && concat_host::proxy::progress(&path).is_none() {
+            concat_host::proxy::delete(std::path::Path::new(&project), &path, range, resolution);
+        }
+        self.proxy_disabled.remove(id);
+        let made = concat_host::proxy::ensure(
+            std::path::Path::new(&project),
+            &path,
+            width,
+            height,
+            range,
+            hdr,
+            resolution,
+        );
+        if made {
+            self.proxied.insert(id.to_owned());
+        }
+        made
+    }
+
+    /// Deletes one bin item's proxy and stops using it. It stays
+    /// deleted this sitting - the import mode does not remake what
+    /// was just thrown away - until Create proxy on the card.
+    pub fn delete_proxy(&mut self, id: &str) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let project = session.path().to_owned();
+        let Some((path, _, _, range, _)) = self.proxy_facts(id) else {
+            return false;
+        };
+        let removed = concat_host::proxy::delete(
+            std::path::Path::new(&project),
+            &path,
+            range,
+            self.prefs.proxy_resolution(),
+        );
+        self.proxy_disabled.insert(id.to_owned());
+        self.proxied.insert(id.to_owned());
+        removed
+    }
+
+    /// The card's Use proxy switch for one file. Off, playback and
+    /// scrubbing read the original and nothing remakes the copy; on,
+    /// a copy already there is adopted again, and under Always a
+    /// missing one is made.
+    pub fn set_proxy_use(&mut self, id: &str, on: bool) {
+        if !on {
+            if let Some((path, _, _, _, _)) = self.proxy_facts(id) {
+                concat_host::proxy::stop_using(&path);
+            }
+            self.proxy_disabled.insert(id.to_owned());
+            return;
+        }
+        self.proxy_disabled.remove(id);
+        self.proxied.remove(id);
+        if self.prefs.scrub_copies()
+            && self.prefs.proxy_import_mode() == crate::prefs::ProxyImportMode::Always
+        {
+            self.create_proxy(id, false);
+        } else if let Some(session) = self.session.as_ref() {
+            let project = session.path().to_owned();
+            if let Some((path, _, _, range, hdr)) = self.proxy_facts(id) {
+                concat_host::proxy::adopt_existing(
+                    std::path::Path::new(&project),
+                    &path,
+                    range,
+                    hdr,
+                    self.prefs.proxy_resolution(),
+                );
+                self.proxied.insert(id.to_owned());
+            }
+        }
+    }
+
     /// Decodes art for every media item that has none yet: its pictures
     /// and the waveform of its default audio stream - and, for every clip
     /// that plays another of its media's streams, that stream's waveform
@@ -35,10 +158,13 @@ impl Studio {
             return;
         };
         let project_path = session.path().to_owned();
-        // With proxies on in Settings, a file larger than HD gets a proxy
-        // for playback and the filmstrips, written once on the scheduler's
-        // proxy lane; see concat_host::proxy. Asked once per file per
-        // project. Off, the default, nothing is written.
+        // Proxies, seen to once per file per project: with scrub
+        // copies on, Always makes a missing one (only larger than
+        // 1080p, when that line is set), while Ask and Never adopt a
+        // copy already there and write nothing - Ask's making happens
+        // on the import question's answer, Never's only by hand from
+        // a card. A file whose proxy was turned off or deleted this
+        // sitting is left alone either way. See concat_host::proxy.
         type Unproxied = (
             String,
             String,
@@ -51,7 +177,7 @@ impl Studio {
             .filter(|_| self.prefs.scrub_copies())
             .filter(|(_, item)| item.kind == model::MediaKind::Video && !item.placeholder)
             .map(|(id, item)| (id.to_string(), item))
-            .filter(|(id, _)| !self.proxied.contains(id))
+            .filter(|(id, _)| !self.proxied.contains(id) && !self.proxy_disabled.contains(id))
             .filter_map(|(id, item)| {
                 let size = item.size?;
                 Some((
@@ -64,15 +190,29 @@ impl Studio {
                 ))
             })
             .collect();
+        let resolution = self.prefs.proxy_resolution();
+        let always = self.prefs.proxy_import_mode() == crate::prefs::ProxyImportMode::Always;
+        let only_large = self.prefs.proxy_only_large();
         for (id, path, width, height, range, hdr) in unproxied {
-            concat_host::proxy::ensure(
-                std::path::Path::new(&project_path),
-                &path,
-                width,
-                height,
-                range,
-                hdr,
-            );
+            if always && !(only_large && !concat_host::proxy::larger_than_1080p(width, height)) {
+                concat_host::proxy::ensure(
+                    std::path::Path::new(&project_path),
+                    &path,
+                    width,
+                    height,
+                    range,
+                    hdr,
+                    resolution,
+                );
+            } else {
+                concat_host::proxy::adopt_existing(
+                    std::path::Path::new(&project_path),
+                    &path,
+                    range,
+                    hdr,
+                    resolution,
+                );
+            }
             self.proxied.insert(id);
         }
         /// A media item whose own art is missing, or another of its audio
@@ -216,8 +356,9 @@ impl Studio {
             }
             if missing.strip {
                 self.art_pending.insert(strip_key(&id));
+                let resolution = self.prefs.proxy_resolution();
                 spawn_art(
-                    move || media_strip(id, path, project, range),
+                    move || media_strip(id, path, project, range, resolution),
                     |studio, _, _, art: MediaArt| {
                         let key = strip_key(&art.id);
                         studio.art_pending.remove(&key);
@@ -233,7 +374,28 @@ impl Studio {
                 );
             }
         }
+        self.trim_thumbnails();
         self.request_window_art();
+    }
+
+    /// Holds the bin's thumbnails in RAM to the performance mode's cap,
+    /// selected cards kept first. Evicted cards redraw from the disk
+    /// artwork cache on the next art scan; nothing is lost.
+    pub fn trim_thumbnails(&mut self) {
+        let cap = self.prefs.performance_mode().thumbnail_cap();
+        if self.media.thumbs.len() <= cap {
+            return;
+        }
+        let selected = self.media.selected.clone();
+        let mut excess = self.media.thumbs.len() - cap;
+        self.media.thumbs.retain(|id, _| {
+            if excess > 0 && !selected.contains(id) {
+                excess -= 1;
+                false
+            } else {
+                true
+            }
+        });
     }
 
     /// What of media item `id`'s own art is neither held, nor being made,
