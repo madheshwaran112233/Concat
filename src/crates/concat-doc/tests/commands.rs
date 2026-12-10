@@ -2491,3 +2491,251 @@ fn labels_are_plain_words() {
         "Split clip"
     );
 }
+
+#[test]
+fn ripple_remove_ranges_cuts_a_clip_and_closes_up_as_one_step() {
+    let mut h = project();
+    let a = add_media(&mut h, video("a", 10.0));
+    let clip = clip_at(&mut h, a, 0.0);
+    // Out of order and overlapping, as an analysis might hand them over.
+    let applied = exec(
+        &mut h,
+        Command::RippleRemoveRanges {
+            items: vec![clip],
+            ranges: vec![
+                (secs(6.0), secs(7.0)),
+                (secs(2.0), secs(3.0)),
+                (secs(3.0), secs(4.0)),
+            ],
+            all_lanes: false,
+        },
+    );
+    assert_eq!(applied.count, Some(2), "the touching ranges merged");
+    let pieces = applied.selection.expect("the surviving pieces");
+    assert_eq!(pieces.len(), 3);
+    let spans: Vec<(Tick, Tick)> = pieces
+        .iter()
+        .map(|id| {
+            let piece = item(&h, *id);
+            (piece.start, end(&piece))
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        vec![
+            (secs(0.0), secs(2.0)),
+            (secs(2.0), secs(4.0)),
+            (secs(4.0), secs(7.0))
+        ],
+        "three seconds gone and the lane closed up"
+    );
+    // The middle piece shows the footage after the first range.
+    assert_eq!(item(&h, pieces[1]).offset, secs(4.0));
+}
+
+#[test]
+fn ripple_remove_ranges_all_lanes_cuts_every_lane() {
+    let mut h = project();
+    let a = add_media(&mut h, video("a", 4.0));
+    let one = clip_at(&mut h, a, 0.0);
+    let two = clip_at(&mut h, a, 0.0);
+    assert_ne!(item(&h, one).lane, item(&h, two).lane);
+    let applied = exec(
+        &mut h,
+        Command::RippleRemoveRanges {
+            items: Vec::new(),
+            ranges: vec![(secs(1.0), secs(2.0))],
+            all_lanes: true,
+        },
+    );
+    assert_eq!(applied.count, Some(1));
+    // Each lane keeps its head and its closed-up tail.
+    for lane in [item(&h, one).lane, item(&h, two).lane] {
+        let mut spans: Vec<(Tick, Tick)> = m(&h)
+            .items
+            .index()
+            .on_lane(lane)
+            .map(|(_, start, end)| (start, end))
+            .collect();
+        spans.sort();
+        assert_eq!(spans, vec![(secs(0.0), secs(1.0)), (secs(1.0), secs(3.0))]);
+    }
+    // A range over nothing changes nothing.
+    let before = h.current().revision();
+    exec(
+        &mut h,
+        Command::RippleRemoveRanges {
+            items: vec![one],
+            ranges: vec![(secs(20.0), secs(21.0))],
+            all_lanes: false,
+        },
+    );
+    assert_eq!(h.current().revision(), before);
+}
+
+#[test]
+fn markers_are_named_coloured_sorted_and_removable() {
+    let mut h = project();
+    let sequence = showing(&h);
+    let later: concat_doc::model::MarkerId = created(&exec(
+        &mut h,
+        Command::AddMarker {
+            sequence,
+            at: secs(10.0),
+            name: " Outro ".to_owned(),
+            color: Some(Color::rgb(255, 0, 0)),
+        },
+    ));
+    exec(
+        &mut h,
+        Command::AddMarker {
+            sequence,
+            at: secs(2.0),
+            name: "Intro".to_owned(),
+            color: None,
+        },
+    );
+    let markers: Vec<_> = m(&h)
+        .sequences
+        .get(sequence)
+        .unwrap()
+        .markers
+        .iter()
+        .filter_map(|entry| entry.known())
+        .collect();
+    assert_eq!(markers.len(), 2);
+    assert_eq!(markers[0].name, "Intro", "sorted by time");
+    assert_eq!(markers[1].name, "Outro", "trimmed");
+    assert_eq!(markers[1].color, Some(Color::rgb(255, 0, 0)));
+    exec(
+        &mut h,
+        Command::UpdateMarker {
+            sequence,
+            marker: later,
+            at: None,
+            name: Some("End".to_owned()),
+            color: Some(None),
+        },
+    );
+    let held = m(&h)
+        .sequences
+        .get(sequence)
+        .unwrap()
+        .markers
+        .iter()
+        .filter_map(|entry| entry.known())
+        .find(|marker| marker.id == later)
+        .unwrap();
+    assert_eq!(held.name, "End");
+    assert_eq!(held.color, None);
+    exec(
+        &mut h,
+        Command::RemoveMarker {
+            sequence,
+            marker: later,
+        },
+    );
+    assert_eq!(m(&h).sequences.get(sequence).unwrap().markers.len(), 1);
+}
+
+#[test]
+fn slip_slide_and_roll_trade_what_they_should() {
+    use concat_doc::commands::TrimMode;
+    let mut h = project();
+    let media = add_media(&mut h, video("/a.mp4", 30.0));
+    let first = clip_at(&mut h, media, 0.0);
+    let lane = item(&h, first).lane;
+    // Trim the whole-file clip to 4s, then lay two neighbours after it.
+    exec(
+        &mut h,
+        Command::TrimClip {
+            item: first,
+            edge: Edge::Tail,
+            delta: dur(-26.0),
+            ripple: false,
+        },
+    );
+    let second = created(&exec(
+        &mut h,
+        Command::AddClip {
+            media,
+            lane,
+            start: secs(4.0),
+            ripple: false,
+        },
+    ));
+    exec(
+        &mut h,
+        Command::TrimClip {
+            item: second,
+            edge: Edge::Tail,
+            delta: dur(-26.0),
+            ripple: false,
+        },
+    );
+    let third = created(&exec(
+        &mut h,
+        Command::AddClip {
+            media,
+            lane,
+            start: secs(8.0),
+            ripple: false,
+        },
+    ));
+    exec(
+        &mut h,
+        Command::TrimClip {
+            item: third,
+            edge: Edge::Tail,
+            delta: dur(-26.0),
+            ripple: false,
+        },
+    );
+
+    // Slip: the middle clip stays, its window moves.
+    exec(
+        &mut h,
+        Command::TrimModeClip {
+            item: second,
+            mode: TrimMode::Slip,
+            delta: dur(2.0),
+        },
+    );
+    assert_eq!(item(&h, second).start, secs(4.0));
+    assert_eq!(item(&h, second).offset, secs(2.0));
+    // Roll the cut after the first clip a second later.
+    exec(
+        &mut h,
+        Command::TrimModeClip {
+            item: first,
+            mode: TrimMode::Roll,
+            delta: dur(1.0),
+        },
+    );
+    assert_eq!(item(&h, first).len, len(5.0));
+    assert_eq!(item(&h, second).start, secs(5.0));
+    assert_eq!(item(&h, second).len, len(3.0));
+    // Give the third clip a head handle to trade, then slide back:
+    exec(
+        &mut h,
+        Command::TrimModeClip {
+            item: third,
+            mode: TrimMode::Slip,
+            delta: dur(4.0),
+        },
+    );
+    // Slide the middle clip back: neighbours trade length, it keeps its.
+    exec(
+        &mut h,
+        Command::TrimModeClip {
+            item: second,
+            mode: TrimMode::Slide,
+            delta: dur(-1.0),
+        },
+    );
+    assert_eq!(item(&h, second).start, secs(4.0));
+    assert_eq!(item(&h, second).len, len(3.0));
+    assert_eq!(item(&h, first).len, len(4.0));
+    assert_eq!(item(&h, third).start, secs(7.0));
+    assert_eq!(item(&h, third).len, len(5.0));
+}

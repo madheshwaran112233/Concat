@@ -1,0 +1,20 @@
+[effect]
+id = "concat.compressor-music"
+name = "Compressor: Music"
+kind = "audio"
+category = "Tone"
+order = 25
+intensity = "amount"
+description = "Glue for a music bed: slow, gentle, pumping kept down."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 50
+step = 1
+unit = "%"
+
+[ffmpeg]
+chain = "acompressor=threshold={fixed(0.6 - amount / 100 * 0.3, 2)}:ratio={fixed(1.5 + amount / 100 * 2.5, 1)}:attack=40:release=300,alimiter=limit=0.95"

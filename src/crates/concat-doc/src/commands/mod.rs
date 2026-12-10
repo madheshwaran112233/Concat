@@ -59,8 +59,9 @@ use crate::document::{ChangeSet, Commit, Document, Draft, Origin, Rejected};
 use crate::id::{AnyId, MintError, RawId, TypedId, Writer};
 use crate::model::{
     Background, BeatMarks, CaptionLook, Color, ColorRange, Cover, Crop, CutIn, Cutout, Ease,
-    Effect, Frame, Item, ItemId, LaneId, Mask, MaskId, Media, MediaId, Model, Motion, SequenceId,
-    ShapeStyle, Speed, SpeedPoint, Stabilize, Stroke, TimedWord, Title, Violation, VoiceMix,
+    Effect, Entry, Frame, Item, ItemId, LaneId, Marker, MarkerId, Mask, MaskId, Media, MediaId,
+    Model, Motion, SequenceId, ShapeStyle, Speed, SpeedPoint, Stabilize, Stroke, TimedWord, Title,
+    Violation, VoiceMix,
 };
 use crate::table::TableError;
 use crate::time::{Tick, TickDur, TickLen};
@@ -173,6 +174,17 @@ pub enum Edge {
     Head,
     /// The tail.
     Tail,
+}
+
+/// The three two-sided trims: `TrimMode`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum TrimMode {
+    /// The clip stays put and its window over the source moves.
+    Slip,
+    /// The clip moves; the neighbours it touches trim to meet it.
+    Slide,
+    /// The cut after the clip moves: it lengthens as the next shortens.
+    Roll,
 }
 
 /// A lane's two toggles: `TrackFlag`.
@@ -356,6 +368,14 @@ pub enum Command {
         media: MediaId,
         /// The levels.
         range: Option<ColorRange>,
+    },
+    /// `setMediaFolder`: file a bin item under a folder, or back to
+    /// the root with none. An empty/blank name is the root.
+    SetMediaFolder {
+        /// The file.
+        media: MediaId,
+        /// The folder name, or none for the root.
+        folder: Option<String>,
     },
     /// `setMediaBeats`: which of a file's beats are marked along its
     /// clips; none for none. The beats themselves are the host's.
@@ -672,6 +692,16 @@ pub enum Command {
         /// clip's start and moves what follows.
         ripple: bool,
     },
+    /// `trimModeClip`: a slip, slide or roll by `delta`, held to the
+    /// source ends, the neighbours and the shortest clip, as a trim is.
+    TrimModeClip {
+        /// The item.
+        item: ItemId,
+        /// Which two-sided trim.
+        mode: TrimMode,
+        /// How far, right is above zero.
+        delta: TickDur,
+    },
     /// `splitClips`: each clip under the playhead cut in two. The head
     /// keeps the id, the transition in and the fade in; the tail is new,
     /// shows the content time on from the cut, and keeps the fade out.
@@ -749,6 +779,24 @@ pub enum Command {
         items: Vec<ItemId>,
         /// Close up.
         ripple: bool,
+    },
+    /// `rippleRemoveRanges`: stretches of the timeline taken out and
+    /// everything after them closed up, as one edit - the silences or
+    /// the filler words an analysis found. With `all_lanes`, every clip
+    /// the ranges run through is cut and every lane of the sequence
+    /// showing closes up. Without it, only `items` are cut and their
+    /// lanes close up - and, where the main lane is one of them and the
+    /// sequence's linkage is on, the other lanes move with it, as a
+    /// ripple trim of the main lane moves them. Ranges may overlap and
+    /// arrive in any order; they are merged. Answers with how many
+    /// ranges took something out.
+    RippleRemoveRanges {
+        /// The clips to cut; read only without `all_lanes`.
+        items: Vec<ItemId>,
+        /// The stretches, `[start, end)` on the timeline.
+        ranges: Vec<(Tick, Tick)>,
+        /// Cut and close up every lane, not only `items`'.
+        all_lanes: bool,
     },
     /// `updateClip`: some of a clip's settings.
     UpdateClip {
@@ -943,6 +991,39 @@ pub enum Command {
     },
 
     // ----- The project -----
+    /// `addMarker`: a named, coloured marker (a chapter) on a sequence.
+    /// Answers with the marker.
+    AddMarker {
+        /// The sequence.
+        sequence: SequenceId,
+        /// Where, on the timeline; below zero is zero.
+        at: Tick,
+        /// What it says; blank reads as a numbered chapter at export.
+        name: String,
+        /// Its colour, or the window's own.
+        color: Option<Color>,
+    },
+    /// `updateMarker`: a marker renamed, recoloured or moved. A field
+    /// left `None` is left alone; an inner `None` colour is the window's.
+    UpdateMarker {
+        /// The sequence holding it.
+        sequence: SequenceId,
+        /// The marker.
+        marker: MarkerId,
+        /// Where; below zero is zero.
+        at: Option<Tick>,
+        /// What it says.
+        name: Option<String>,
+        /// Its colour.
+        color: Option<Option<Color>>,
+    },
+    /// `removeMarker`: a marker taken off its sequence.
+    RemoveMarker {
+        /// The sequence holding it.
+        sequence: SequenceId,
+        /// The marker.
+        marker: MarkerId,
+    },
     /// `setCover`: the project's cover; none for a frame early in the
     /// edit. A frame before zero is zero.
     SetCover {
@@ -975,6 +1056,7 @@ impl Command {
             Command::UpdateMediaPath { .. } => "Relink file",
             Command::SetMediaColorRange { .. } => "Set colour range",
             Command::SetMediaBeats { .. } => "Mark beats",
+            Command::SetMediaFolder { .. } => "Move to folder",
             Command::Batch { commands } => match commands.as_slice() {
                 [one] => return one.label(),
                 _ => "Edit",
@@ -1003,6 +1085,11 @@ impl Command {
             Command::AddCutoutStroke { .. } => "Brush cutout",
             Command::MoveClips { .. } | Command::MoveClipsToNewTrack { .. } => "Move clips",
             Command::TrimClip { .. } => "Trim clip",
+            Command::TrimModeClip { mode, .. } => match mode {
+                TrimMode::Slip => "Slip clip",
+                TrimMode::Slide => "Slide clip",
+                TrimMode::Roll => "Roll edit",
+            },
             Command::SplitClips { .. } => "Split clip",
             Command::DuplicateClips { .. } => "Duplicate",
             Command::ReplaceClipMedia { .. } => "Replace file",
@@ -1011,6 +1098,7 @@ impl Command {
             Command::MergeClips { .. } => "Merge clips",
             Command::ConsolidateClips { .. } => "Consolidate clips",
             Command::RemoveClips { .. } => "Delete",
+            Command::RippleRemoveRanges { .. } => "Remove ranges",
             Command::UpdateClip { .. } => "Edit clip",
             Command::StyleTextRange { .. } | Command::ClearTextStyles { .. } => "Style words",
             Command::SetClipSpeed { .. } => "Change speed",
@@ -1047,6 +1135,9 @@ impl Command {
             Command::RenameTimeline { .. } => "Rename timeline",
             Command::SelectTimeline { .. } => "Switch timeline",
             Command::MoveTimeline { .. } => "Move tab",
+            Command::AddMarker { .. } => "Add marker",
+            Command::UpdateMarker { .. } => "Edit marker",
+            Command::RemoveMarker { .. } => "Remove marker",
             Command::SetCover { .. } => "Set cover",
             Command::AddFont { .. } => "Add font",
             Command::RemoveFont { .. } => "Remove font",
@@ -1226,6 +1317,14 @@ impl Ed<'_> {
             C::SetMediaColorRange { media, range } => {
                 self.media_mut(*media, |m| m.range.clone_from(range))
             }
+            C::SetMediaFolder { media, folder } => {
+                let folder = folder
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned);
+                self.media_mut(*media, |m| m.folder = folder)
+            }
             C::SetMediaBeats { media, marks } => {
                 self.media_mut(*media, |m| m.beats.clone_from(marks))
             }
@@ -1374,6 +1473,7 @@ impl Ed<'_> {
                 delta,
                 ripple,
             } => self.trim(*item, *edge, *delta, *ripple),
+            C::TrimModeClip { item, mode, delta } => self.trim_mode(*item, *mode, *delta),
             C::SplitClips { items, at } => self.split_clips(items, *at),
             C::DuplicateClips { items } => self.duplicate(items),
             C::ReplaceClipMedia {
@@ -1393,6 +1493,11 @@ impl Ed<'_> {
             C::MergeClips { items } => self.merge(items),
             C::ConsolidateClips { items, file } => self.consolidate(items, file),
             C::RemoveClips { items, ripple } => self.remove_clips(items, *ripple),
+            C::RippleRemoveRanges {
+                items,
+                ranges,
+                all_lanes,
+            } => self.ripple_remove_ranges(items, ranges, *all_lanes),
             C::UpdateClip { item, patch } => self.update_clip(*item, patch),
             C::StyleTextRange {
                 item,
@@ -1467,6 +1572,59 @@ impl Ed<'_> {
             }
             C::SelectTimeline { sequence } => self.select_timeline(*sequence),
             C::MoveTimeline { sequence, index } => self.move_timeline(*sequence, *index),
+            C::AddMarker {
+                sequence,
+                at,
+                name,
+                color,
+            } => {
+                if !self.d.sequences.contains(*sequence) {
+                    return Ok(());
+                }
+                let id: MarkerId = self.mint()?;
+                let marker = Marker {
+                    id,
+                    at: (*at).max(Tick::ZERO),
+                    len: TickDur::ZERO,
+                    name: name.trim().to_owned(),
+                    color: *color,
+                    residual: Default::default(),
+                };
+                self.sequence_mut(*sequence, |s| {
+                    s.markers.push(Entry::Known(marker));
+                    s.markers
+                        .sort_by_key(|entry| entry.known().map_or(Tick::MAX, |marker| marker.at));
+                })?;
+                self.out.created = Some(id.any());
+                Ok(())
+            }
+            C::UpdateMarker {
+                sequence,
+                marker,
+                at,
+                name,
+                color,
+            } => self.sequence_mut(*sequence, |s| {
+                for entry in s.markers.iter_mut().filter_map(Entry::known_mut) {
+                    if entry.id == *marker {
+                        if let Some(at) = at {
+                            entry.at = (*at).max(Tick::ZERO);
+                        }
+                        if let Some(name) = name {
+                            entry.name = name.trim().to_owned();
+                        }
+                        if let Some(color) = color {
+                            entry.color = *color;
+                        }
+                    }
+                }
+                s.markers
+                    .sort_by_key(|entry| entry.known().map_or(Tick::MAX, |marker| marker.at));
+            }),
+            C::RemoveMarker { sequence, marker } => self.sequence_mut(*sequence, |s| {
+                s.markers
+                    .retain(|entry| entry.known().is_none_or(|held| held.id != *marker));
+            }),
             C::SetCover { cover } => {
                 let cover = cover.clone().map(|cover| match cover {
                     Cover::Frame { into } if into < TickDur::ZERO => Cover::Frame {

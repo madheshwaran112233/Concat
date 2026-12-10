@@ -1442,6 +1442,7 @@ impl Form for Media {
             &self.placeholder,
             &base.placeholder,
         );
+        field(out, obj, "folder", &self.folder, &base.folder);
         out.end(rec);
     }
     fn get(node: &Node<'_>, cx: &mut Cx) -> R<Self> {
@@ -1463,6 +1464,7 @@ impl Form for Media {
                 "beats" => media.beats = Form::get(node, cx)?,
                 "origin" => media.origin = Form::get(node, cx)?,
                 "placeholder" => media.placeholder = Form::get(node, cx)?,
+                "folder" => media.folder = Form::get(node, cx)?,
                 _ => return Ok(false),
             }
             Ok(true)

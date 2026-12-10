@@ -267,7 +267,7 @@ impl Ed<'_> {
         Ok(())
     }
 
-    fn shift_lane(
+    pub(crate) fn shift_lane(
         &mut self,
         lane: LaneId,
         at: Tick,

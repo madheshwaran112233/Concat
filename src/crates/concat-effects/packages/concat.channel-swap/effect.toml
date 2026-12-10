@@ -1,0 +1,10 @@
+[effect]
+id = "concat.channel-swap"
+name = "Swap Channels"
+kind = "audio"
+category = "Tone"
+order = 27
+description = "Left and right exchanged."
+
+[ffmpeg]
+chain = "aformat=channel_layouts=stereo,pan=stereo|c0=c1|c1=c0"

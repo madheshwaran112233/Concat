@@ -1,0 +1,39 @@
+format = 2
+
+[effect]
+id = "concat.cutout-outline-glow"
+name = "Cutout Outline & Glow"
+kind = "effect"
+category = "Cutout"
+order = 61
+description = "Draws an outline and glow around a cutout's alpha edge. Put Remove Background or Chroma Key before it."
+
+[[param]]
+key = "width"
+label = "Outline width"
+min = 0
+max = 24
+default = 4
+step = 0.5
+unit = "px"
+
+[[param]]
+key = "glow"
+label = "Glow"
+min = 0
+max = 100
+default = 40
+step = 1
+unit = "%"
+
+[[param]]
+key = "colour"
+label = "Colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 4294967295
+step = 1
+
+[wgsl]
+entry = "effect.wgsl"

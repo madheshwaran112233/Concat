@@ -1,0 +1,20 @@
+[effect]
+id = "concat.eq-voice"
+name = "EQ: Clear Voice"
+kind = "audio"
+category = "Tone"
+order = 22
+intensity = "amount"
+description = "Cuts the mud, lifts the presence: speech that carries."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 60
+step = 1
+unit = "%"
+
+[ffmpeg]
+chain = "highpass=f=80,equalizer=f=250:t=q:w=1.0:g={fixed(0 - amount / 100 * 4, 2)},equalizer=f=3500:t=q:w=0.9:g={fixed(amount / 100 * 5, 2)},equalizer=f=10000:t=q:w=0.7:g={fixed(amount / 100 * 3, 2)},alimiter=limit=0.95"

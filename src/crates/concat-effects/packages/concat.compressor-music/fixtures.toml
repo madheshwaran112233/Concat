@@ -1,0 +1,13 @@
+[[case]]
+name = "default"
+chain = "acompressor=threshold=0.45:ratio=2.8:attack=40:release=300,alimiter=limit=0.95"
+
+[[case]]
+name = "minimum"
+at = "min"
+chain = "acompressor=threshold=0.60:ratio=1.5:attack=40:release=300,alimiter=limit=0.95"
+
+[[case]]
+name = "maximum"
+at = "max"
+chain = "acompressor=threshold=0.30:ratio=4.0:attack=40:release=300,alimiter=limit=0.95"

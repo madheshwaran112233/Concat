@@ -1,0 +1,39 @@
+format = 2
+
+[effect]
+id = "concat.background-replace"
+name = "Background Replace"
+kind = "effect"
+category = "Cutout"
+order = 60
+description = "Replaces the background behind a cutout with a colour or gradient. Put Remove Background or Chroma Key before it; without a cutout there is nothing to replace behind."
+
+[[param]]
+key = "top"
+label = "Top colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 4281545523
+step = 1
+
+[[param]]
+key = "bottom"
+label = "Bottom colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 4278190335
+step = 1
+
+[[param]]
+key = "softness"
+label = "Edge blend"
+min = 0
+max = 100
+default = 20
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"

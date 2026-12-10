@@ -1,0 +1,20 @@
+[effect]
+id = "concat.compressor-voice"
+name = "Compressor: Voice"
+kind = "audio"
+category = "Tone"
+order = 24
+intensity = "amount"
+description = "Evens a voice out: quiet words up, loud ones held."
+
+[[param]]
+key = "amount"
+label = "Amount"
+min = 0
+max = 100
+default = 60
+step = 1
+unit = "%"
+
+[ffmpeg]
+chain = "acompressor=threshold={fixed(0.5 - amount / 100 * 0.35, 2)}:ratio={fixed(2 + amount / 100 * 4, 1)}:attack=10:release=160,alimiter=limit=0.95"

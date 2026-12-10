@@ -57,6 +57,9 @@ pub struct Media {
     /// Whether this is a template's slot: a stand-in that says what kind
     /// of file belongs here, for the person's own to replace.
     pub placeholder: bool,
+    /// The bin folder the person filed it under ("B-roll", "Music"),
+    /// or none for the bin's root. Organisation only: no clip reads it.
+    pub folder: Option<String>,
     /// Fields this build does not know.
     pub residual: Residual,
 }

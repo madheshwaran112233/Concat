@@ -1,0 +1,3 @@
+[[case]]
+name = "default"
+chain = "aformat=channel_layouts=stereo,pan=stereo|c0=c1|c1=c0"

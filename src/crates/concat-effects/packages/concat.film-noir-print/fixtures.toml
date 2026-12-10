@@ -1,0 +1,22 @@
+# Uniform grey probes: spatial/alpha packages are identity on a flat
+# picture; film prints use a loose tolerance (grain at the middle pixel).
+
+[[probe]]
+name = "default"
+input = [0.25, 0.25, 0.25, 1]
+expect = [0.25, 0.25, 0.25, 1]
+tolerance = 0.45
+
+[[probe]]
+name = "minimum"
+at = "min"
+input = [0.25, 0.25, 0.25, 1]
+expect = [0.25, 0.25, 0.25, 1]
+tolerance = 0.45
+
+[[probe]]
+name = "maximum"
+at = "max"
+input = [0.25, 0.25, 0.25, 1]
+expect = [0.25, 0.25, 0.25, 1]
+tolerance = 0.45
