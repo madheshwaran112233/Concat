@@ -94,9 +94,16 @@ impl Host {
             server: None,
             open_projects: concat_api::OpenProjects::default(),
         };
-        // Every effect's pipeline, compiled while the window opens rather
-        // than at the first frame each effect draws.
-        host.monitor.warm_shaders();
+        // The performance mode sizes the caches before anything decodes,
+        // and Eco skips the shader warm-up: every effect's pipeline
+        // compiled while the window opens rather than at the first
+        // frame each effect draws is exactly the background work Eco
+        // is asked not to do.
+        let mode = crate::prefs::Preferences::load(&host.dirs).performance_mode();
+        mode.apply();
+        if mode.warm_up() {
+            host.monitor.warm_shaders();
+        }
         Ok(host)
     }
 }
@@ -1087,12 +1094,15 @@ pub fn media_strip(
     path: String,
     project: String,
     range: Option<concat_media::ColorRange>,
+    resolution: concat_host::proxy::ProxyResolution,
 ) -> MediaArt {
-    // The filmstrip reads the proxy where the file has one: the tiles are
-    // small, and a 4K file's frames cost more than they show.
-    let strip_source = concat_host::proxy::existing(std::path::Path::new(&project), &path, range)
-        .map(|proxy| proxy.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.clone());
+    // The filmstrip reads the proxy where the file has one, at the
+    // resolution proxies are chosen at: the tiles are small, and a 4K
+    // file's frames cost more than they show.
+    let strip_source =
+        concat_host::proxy::existing(std::path::Path::new(&project), &path, range, resolution)
+            .map(|proxy| proxy.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone());
     let strip = media::filmstrip(&strip_source, STRIP_FRAMES, STRIP_HEIGHT)
         .ok()
         .map(|frame| (frame, STRIP_FRAMES));

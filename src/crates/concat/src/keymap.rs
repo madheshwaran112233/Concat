@@ -108,6 +108,19 @@ pub const ACTIONS: &[Action] = &[
         id: "freeze",
         defaults: &["f"],
     },
+    // Lift leaves the gap, extract closes it: Premiere's ; and '.
+    Action {
+        id: "lift",
+        defaults: &[";"],
+    },
+    Action {
+        id: "extract",
+        defaults: &["'"],
+    },
+    Action {
+        id: "add-marker",
+        defaults: &["ctrl+m"],
+    },
     // Delete Left and Delete Right, on Q and W: the clip under
     // the playhead loses everything before it (Q) or after it (W).
     // https://github.com/jub0t/Concat/issues/400
@@ -217,6 +230,9 @@ pub fn name(id: &str) -> String {
         "delete" => i18n::t("common.delete"),
         "ripple-delete" => i18n::t("shortcuts.rippleDelete"),
         "freeze" => i18n::t("timelinePane.freeze"),
+        "lift" => i18n::t("shortcuts.lift"),
+        "extract" => i18n::t("shortcuts.extract"),
+        "add-marker" => i18n::t("shortcuts.addMarker"),
         "delete-left" => i18n::t("shortcuts.deleteLeft"),
         "delete-right" => i18n::t("shortcuts.deleteRight"),
         "split-tool" => i18n::t("shortcuts.splitTool"),

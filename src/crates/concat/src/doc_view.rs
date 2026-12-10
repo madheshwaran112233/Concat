@@ -1069,6 +1069,27 @@ pub fn shape_preset(name: &str) -> Option<ShapeStyle> {
             start_head: Some(LineHead::Arrow),
             ..base
         },
+        // Original generated stickers: a many-pointed burst, a badge
+        // ring and a four-point sparkle, as shape presets.
+        "burst" => ShapeStyle {
+            kind: ShapeKind::Star,
+            points: 12,
+            inner_radius: 0.78,
+            ..base
+        },
+        "badge" => ShapeStyle {
+            kind: ShapeKind::Circle,
+            fill: None,
+            stroke: Some(Color::WHITE),
+            stroke_width: 0.09,
+            ..base
+        },
+        "sparkle" => ShapeStyle {
+            kind: ShapeKind::Star,
+            points: 4,
+            inner_radius: 0.18,
+            ..base
+        },
         _ => return None,
     })
 }
